@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Settings,
   ChevronRight,
+  ChevronDown,
   ShieldCheck,
   Zap,
   Globe,
@@ -19,9 +20,17 @@ import {
   Lock,
   Layers,
   Sparkles,
-  Server
+  Server,
+  Plus,
+  Trash2
 } from 'lucide-vue-next'
 import { KuraApiClient } from '../api/client'
+import {
+  getDefaultApiBaseUrl,
+  getDefaultAdminKey,
+  getDefaultServiceId,
+  getDefaultServicesList
+} from '../config'
 import type {
   TenantLlmUsage,
   ServiceMonthlyReport,
@@ -34,6 +43,7 @@ const props = withDefaults(
     apiBaseUrl?: string
     adminKey?: string
     serviceId?: string
+    services?: string[] | string
     tenantsJson?: string | TenantOption[]
     embedded?: boolean
     title?: string
@@ -42,19 +52,208 @@ const props = withDefaults(
     apiBaseUrl: '',
     adminKey: '',
     serviceId: 'itcp-service',
+    services: () => ['itcp-service', 'crm-service', 'search-service'],
     tenantsJson: () => [],
     embedded: false,
     title: 'LLM Gateway (Kura) 運用コンソール'
   }
 )
 
+// 初期値の解決関数 (localStorage > props > config/env)
+function getInitialBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem('kura_ui_api_base_url')
+    if (saved !== null) return saved
+  }
+  return props.apiBaseUrl || getDefaultApiBaseUrl()
+}
+
+function getInitialAdminKey(): string {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem('kura_ui_admin_key')
+    if (saved !== null) return saved
+  }
+  return props.adminKey || getDefaultAdminKey()
+}
+
+function getInitialServicesList(): string[] {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem('kura_ui_services_list')
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      } catch {}
+    }
+  }
+  if (props.services) {
+    if (Array.isArray(props.services) && props.services.length > 0) {
+      return props.services.map((s) => String(s).trim()).filter(Boolean)
+    }
+    if (typeof props.services === 'string' && props.services.trim()) {
+      return props.services.split(',').map((s) => s.trim()).filter(Boolean)
+    }
+  }
+  const defaultList = getDefaultServicesList()
+  if (props.serviceId && !defaultList.includes(props.serviceId)) {
+    return [props.serviceId, ...defaultList]
+  }
+  return defaultList
+}
+
+function getInitialServiceId(servicesList: string[]): string {
+  if (typeof window !== 'undefined') {
+    const saved = localStorage.getItem('kura_ui_service_id')
+    if (saved && servicesList.includes(saved)) return saved
+  }
+  if (props.serviceId && servicesList.includes(props.serviceId)) {
+    return props.serviceId
+  }
+  return servicesList[0] || getDefaultServiceId()
+}
+
+// 登録サービス一覧 & 現在選択中のサービス ID
+const currentServicesList = ref<string[]>(getInitialServicesList())
+const currentServiceId = ref<string>(getInitialServiceId(currentServicesList.value))
+const selectedServiceId = ref<string>(currentServiceId.value)
+
+// 接続 URL & 管理者キー (UI から動的変更可能)
+const currentApiBaseUrl = ref<string>(getInitialBaseUrl())
+const currentAdminKey = ref<string>(getInitialAdminKey())
+const defaultEnvBaseUrl = getDefaultApiBaseUrl()
+
+// API クライアント初期化
 const client = new KuraApiClient({
-  baseUrl: props.apiBaseUrl,
-  adminKey: props.adminKey
+  baseUrl: currentApiBaseUrl.value,
+  adminKey: currentAdminKey.value
 })
 
-watch(() => props.apiBaseUrl, (url) => client.setBaseUrl(url || ''))
-watch(() => props.adminKey, (key) => client.setAdminKey(key))
+watch(() => props.apiBaseUrl, (url) => {
+  if (typeof window !== 'undefined' && localStorage.getItem('kura_ui_api_base_url') === null) {
+    currentApiBaseUrl.value = url || getDefaultApiBaseUrl()
+    client.setBaseUrl(currentApiBaseUrl.value)
+  }
+})
+watch(() => props.adminKey, (key) => {
+  if (typeof window !== 'undefined' && localStorage.getItem('kura_ui_admin_key') === null) {
+    currentAdminKey.value = key || getDefaultAdminKey()
+    client.setAdminKey(currentAdminKey.value)
+  }
+})
+watch(() => props.serviceId, (svc) => {
+  if (typeof window !== 'undefined' && localStorage.getItem('kura_ui_service_id') === null) {
+    if (svc && !currentServicesList.value.includes(svc)) {
+      currentServicesList.value.unshift(svc)
+    }
+    currentServiceId.value = svc || currentServicesList.value[0] || getDefaultServiceId()
+    selectedServiceId.value = currentServiceId.value
+  }
+})
+
+// サービス切り替え
+function selectService(serviceId: string) {
+  if (!serviceId) return
+  currentServiceId.value = serviceId
+  selectedServiceId.value = serviceId
+  serviceFilter.value = serviceId
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('kura_ui_service_id', serviceId)
+  }
+  showAlert(`表示対象サービスを「${serviceId}」に切り替えました。`, 'success')
+  fetchAllData()
+}
+
+// 設定モーダル状態管理
+const showSettingsModal = ref(false)
+const settingsForm = ref({
+  apiBaseUrl: '',
+  adminKey: '',
+  serviceId: ''
+})
+const isTesting = ref(false)
+const testResult = ref<{ success: boolean; message: string; latencyMs?: number } | null>(null)
+
+function openSettingsModal() {
+  settingsForm.value = {
+    apiBaseUrl: currentApiBaseUrl.value,
+    adminKey: currentAdminKey.value,
+    serviceId: currentServiceId.value
+  }
+  testResult.value = null
+  showSettingsModal.value = true
+}
+
+async function testConnection() {
+  isTesting.value = true
+  testResult.value = null
+  const tempClient = new KuraApiClient({
+    baseUrl: settingsForm.value.apiBaseUrl.trim(),
+    adminKey: settingsForm.value.adminKey.trim()
+  })
+  const start = performance.now()
+  try {
+    const health = await tempClient.getHealth()
+    const latency = Math.round(performance.now() - start)
+    testResult.value = {
+      success: true,
+      message: `接続成功 (Status: ${health.status}, DB: ${health.database || 'ok'})`,
+      latencyMs: latency
+    }
+  } catch (err: any) {
+    testResult.value = {
+      success: false,
+      message: err.message || '接続に失敗しました'
+    }
+  } finally {
+    isTesting.value = false
+  }
+}
+
+function saveSettings() {
+  currentApiBaseUrl.value = settingsForm.value.apiBaseUrl.trim()
+  currentAdminKey.value = settingsForm.value.adminKey.trim()
+  const newSvc = settingsForm.value.serviceId.trim() || 'itcp-service'
+  currentServiceId.value = newSvc
+  selectedServiceId.value = newSvc
+
+  if (!currentServicesList.value.includes(newSvc)) {
+    currentServicesList.value.push(newSvc)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    localStorage.setItem('kura_ui_api_base_url', currentApiBaseUrl.value)
+    localStorage.setItem('kura_ui_admin_key', currentAdminKey.value)
+    localStorage.setItem('kura_ui_service_id', currentServiceId.value)
+  }
+
+  client.setBaseUrl(currentApiBaseUrl.value)
+  client.setAdminKey(currentAdminKey.value)
+  showSettingsModal.value = false
+  showAlert('接続先エンドポイント設定を更新しました。データを再同期します。', 'success')
+  fetchAllData()
+}
+
+function resetSettings() {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem('kura_ui_api_base_url')
+    localStorage.removeItem('kura_ui_admin_key')
+    localStorage.removeItem('kura_ui_service_id')
+  }
+
+  currentApiBaseUrl.value = props.apiBaseUrl || getDefaultApiBaseUrl()
+  currentAdminKey.value = props.adminKey || getDefaultAdminKey()
+  currentServiceId.value = props.serviceId || getDefaultServiceId()
+  selectedServiceId.value = currentServiceId.value
+
+  client.setBaseUrl(currentApiBaseUrl.value)
+  client.setAdminKey(currentAdminKey.value)
+  showSettingsModal.value = false
+  showAlert('設定を初期値に戻しました。', 'success')
+  fetchAllData()
+}
 
 // テナントリストパース
 const parsedTenants = computed<TenantOption[]>(() => {
@@ -80,72 +279,122 @@ const alertMessage = ref('')
 const alertType = ref<'success' | 'error'>('success')
 
 const activeTab = ref<'usage' | 'system'>('usage')
-const selectedServiceId = ref(props.serviceId)
-const serviceReport = ref<ServiceMonthlyReport | null>(null)
+const serviceReportsMap = ref<Record<string, ServiceMonthlyReport>>({})
 
-// フィルタ
-const searchQuery = ref('')
+// フィルタ & ページネーション状態
+const serviceFilter = ref<string>('all')
+const scopeFilter = ref<'all' | 'service' | 'tenant'>('all')
 const quotaFilter = ref<'all' | 'normal' | 'exceeded'>('all')
+const currentPage = ref(1)
+const pageSize = ref(10)
+const pageSizeOptions = [10, 20, 50]
 
-// モーダル
-const showServiceCreditModal = ref(false)
-const serviceCreditForm = ref({
-  cost_limit: 500,
-  billing_type: 'capped'
-})
+// 行展開状態 (アコーディオン)
+const expandedRowKey = ref<string | null>(null)
+function getRowKey(item: TenantLlmUsage): string {
+  return item.is_service_level
+    ? `${item.service_id || 'svc'}::__service__`
+    : `${item.service_id || 'svc'}::${item.tenant_id}`
+}
+function toggleRow(key: string) {
+  expandedRowKey.value = expandedRowKey.value === key ? null : key
+}
 
-const showCreditModal = ref(false)
-const editingCreditTenant = ref<TenantLlmUsage | null>(null)
-const creditForm = ref({
+// 統一クォータ・上限設定モーダル
+const showQuotaModal = ref(false)
+const quotaForm = ref({
+  service_id: '',
+  tenant_id: '',
   cost_limit: 0,
   billing_type: 'capped'
 })
 
-// 算出メトリクス
+function openQuotaModal(item?: TenantLlmUsage) {
+  if (item) {
+    quotaForm.value = {
+      service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
+      tenant_id: item.is_service_level ? '' : item.tenant_id,
+      cost_limit: item.service_cost_limit_usd || 0,
+      billing_type: item.billing_type || 'capped'
+    }
+  } else {
+    quotaForm.value = {
+      service_id: serviceFilter.value !== 'all' ? serviceFilter.value : (currentServicesList.value[0] || 'itcp-service'),
+      tenant_id: '',
+      cost_limit: 500,
+      billing_type: 'capped'
+    }
+  }
+  showQuotaModal.value = true
+}
+
+async function submitUpdateQuota() {
+  const svc = quotaForm.value.service_id.trim()
+  if (!svc) {
+    showAlert('サービスIDを指定してください。', 'error')
+    return
+  }
+  isLoading.value = true
+  try {
+    const tenant = quotaForm.value.tenant_id.trim()
+    const isServiceLevel = !tenant
+    await client.updateLimits({
+      service_id: svc,
+      tenant_id: isServiceLevel ? undefined : tenant,
+      cost_limit: Number(quotaForm.value.cost_limit),
+      billing_type: quotaForm.value.billing_type
+    })
+
+    if (isServiceLevel) {
+      showAlert(`サービス「${svc}」の親枠クレジット上限を更新しました。`, 'success')
+    } else {
+      showAlert(`テナント「${tenant}」の個別クレジット上限を更新しました。`, 'success')
+    }
+    showQuotaModal.value = false
+    await fetchAllData()
+  } catch (err: any) {
+    showAlert(`上限更新に失敗しました: ${err.message}`, 'error')
+  } finally {
+    isLoading.value = false
+  }
+}
+
+// 算出メトリクス (全社全サービス横断)
 const activeTenantsCount = computed(() => {
-  const active = parsedTenants.value.filter((t) => t.status === 'active')
-  return active.length > 0 ? active.length : tenantUsages.value.length
+  return tenantUsages.value.filter((t) => !t.is_service_level).length
 })
 
 const aggregateTotalTokens = computed(() =>
-  tenantUsages.value.reduce((sum, item) => sum + (item.total_tokens || 0), 0)
+  tenantUsages.value
+    .filter((item) => !item.is_service_level)
+    .reduce((sum, item) => sum + (item.total_tokens || 0), 0)
 )
 
 const aggregateTotalCostUSD = computed(() =>
-  tenantUsages.value.reduce((sum, item) => sum + (item.service_total_cost_usd || 0), 0)
+  tenantUsages.value
+    .filter((item) => !item.is_service_level)
+    .reduce((sum, item) => sum + (item.service_total_cost_usd || 0), 0)
 )
 
 const exceededTenantsCount = computed(() =>
   tenantUsages.value.filter((t) => t.is_quota_exceeded).length
 )
 
-// サービス親枠の計算
-const serviceCostLimit = computed(() => serviceReport.value?.cost_limit || 0)
-const serviceTotalCost = computed(() =>
-  Math.max(aggregateTotalCostUSD.value, serviceReport.value?.total_cost_usd || 0)
-)
-const serviceRemainingCost = computed(() => {
-  if (serviceCostLimit.value <= 0) return -1
-  return Math.max(0, serviceCostLimit.value - serviceTotalCost.value)
+// 全サービス親枠上限の合算
+const totalServiceCostLimit = computed(() => {
+  return Object.values(serviceReportsMap.value).reduce((sum, rep) => sum + (rep.cost_limit || 0), 0)
 })
-const serviceUsagePercent = computed(() => {
-  if (serviceCostLimit.value <= 0) return 0
-  return Math.min(100, Math.round((serviceTotalCost.value / serviceCostLimit.value) * 100))
-})
-const isServiceQuotaExceeded = computed(() =>
-  serviceCostLimit.value > 0 && serviceTotalCost.value >= serviceCostLimit.value
-)
 
-// テナント一覧フィルタ
+// 一覧フィルタ (サービスID、枠種別、状態)
 const filteredTenantUsages = computed(() => {
   let list = tenantUsages.value
-  if (searchQuery.value.trim()) {
-    const q = searchQuery.value.trim().toLowerCase()
-    list = list.filter(
-      (t) =>
-        t.tenant_name.toLowerCase().includes(q) ||
-        t.tenant_id.toLowerCase().includes(q)
-    )
+  if (serviceFilter.value !== 'all') {
+    list = list.filter((t) => t.service_id === serviceFilter.value)
+  }
+  if (scopeFilter.value === 'service') {
+    list = list.filter((t) => t.is_service_level)
+  } else if (scopeFilter.value === 'tenant') {
+    list = list.filter((t) => !t.is_service_level)
   }
   if (quotaFilter.value === 'normal') {
     list = list.filter((t) => !t.is_quota_exceeded)
@@ -155,17 +404,37 @@ const filteredTenantUsages = computed(() => {
   return list
 })
 
-// ドリルダウン比率
-const selectedPromptRatio = computed(() => {
-  if (!selectedTenant.value || selectedTenant.value.total_tokens === 0) return 0
-  return Math.round(
-    (selectedTenant.value.prompt_tokens / selectedTenant.value.total_tokens) * 100
-  )
+// ページネーション算出
+const totalFilteredCount = computed(() => filteredTenantUsages.value.length)
+const totalPages = computed(() => Math.max(1, Math.ceil(totalFilteredCount.value / pageSize.value)))
+const startIndex = computed(() => (currentPage.value - 1) * pageSize.value)
+const endIndex = computed(() => Math.min(startIndex.value + pageSize.value, totalFilteredCount.value))
+
+const paginatedTenantUsages = computed(() => {
+  return filteredTenantUsages.value.slice(startIndex.value, endIndex.value)
 })
-const selectedCompletionRatio = computed(() => {
-  if (!selectedTenant.value || selectedTenant.value.total_tokens === 0) return 0
-  return 100 - selectedPromptRatio.value
+
+watch([serviceFilter, scopeFilter, quotaFilter, pageSize], () => {
+  currentPage.value = 1
 })
+
+function goToPage(page: number) {
+  if (page >= 1 && page <= totalPages.value) {
+    currentPage.value = page
+  }
+}
+
+function prevPage() {
+  if (currentPage.value > 1) {
+    currentPage.value--
+  }
+}
+
+function nextPage() {
+  if (currentPage.value < totalPages.value) {
+    currentPage.value++
+  }
+}
 
 function showAlert(msg: string, type: 'success' | 'error' = 'success') {
   alertMessage.value = msg
@@ -177,16 +446,7 @@ function showAlert(msg: string, type: 'success' | 'error' = 'success') {
   }
 }
 
-// データ読み込み
-async function fetchServiceReport() {
-  if (!selectedServiceId.value) return
-  try {
-    serviceReport.value = await client.fetchServiceReport(selectedServiceId.value)
-  } catch (err: any) {
-    console.error('Fetch service report failed:', err)
-  }
-}
-
+// データ読み込み (全登録サービス並列取得: サービス親枠 + テナント個別)
 async function fetchAllData() {
   isLoading.value = true
   try {
@@ -198,15 +458,51 @@ async function fetchAllData() {
         { id: 'tenant-corp-b', name: '企業 B' }
       ]
     }
-    const results = await client.fetchAllTenantsUsage(tenants, selectedServiceId.value)
-    tenantUsages.value = results
-    if (results.length > 0) {
-      if (!selectedTenant.value || !results.some((r) => r.tenant_id === selectedTenant.value?.tenant_id)) {
-        selectedTenant.value = results[0]
-      } else {
-        selectedTenant.value = results.find((r) => r.tenant_id === selectedTenant.value?.tenant_id) || results[0]
-      }
-    }
+
+    const allResults: TenantLlmUsage[] = []
+    const reports: Record<string, ServiceMonthlyReport> = {}
+
+    await Promise.all(
+      currentServicesList.value.map(async (svc) => {
+        try {
+          const [rep, list] = await Promise.all([
+            client.fetchServiceReport(svc).catch(() => null),
+            client.fetchAllTenantsUsage(tenants, svc)
+          ])
+          if (rep) {
+            reports[svc] = rep
+          }
+          // サービス全体親枠レコード (rep未取得時もフォールバック生成)
+          const costLimit = rep?.cost_limit || 0
+          const totalCost = rep?.total_cost_usd || 0
+          const isExceeded = costLimit > 0 && totalCost >= costLimit
+          allResults.push({
+            service_id: svc,
+            tenant_id: '',
+            tenant_name: `${svc} (全体親枠)`,
+            plan_id: 'service-root',
+            month: rep?.month || '',
+            billing_type: rep?.billing_type || 'capped',
+            service_cost_limit_usd: costLimit,
+            service_total_cost_usd: totalCost,
+            service_remaining_cost_usd: Math.max(0, costLimit - totalCost),
+            tenant_remaining_cost_usd: Math.max(0, costLimit - totalCost),
+            total_tokens: rep?.total_tokens || 0,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            is_quota_exceeded: isExceeded,
+            is_service_level: true,
+            models: rep?.models
+          })
+          allResults.push(...list)
+        } catch (e) {
+          console.error(`Fetch data for service ${svc} failed:`, e)
+        }
+      })
+    )
+
+    serviceReportsMap.value = reports
+    tenantUsages.value = allResults
   } catch (err: any) {
     showAlert(`データ取得に失敗しました: ${err.message}`, 'error')
   } finally {
@@ -214,69 +510,8 @@ async function fetchAllData() {
   }
 }
 
-// 親枠モーダル操作
-function openServiceCreditModal() {
-  serviceCreditForm.value = {
-    cost_limit: serviceReport.value?.cost_limit || 500,
-    billing_type: serviceReport.value?.billing_type || (serviceCostLimit.value > 0 ? 'capped' : 'pay_as_you_go')
-  }
-  showServiceCreditModal.value = true
-}
-
-async function submitUpdateServiceCredit() {
-  if (!selectedServiceId.value) return
-  isLoading.value = true
-  try {
-    await client.updateLimits({
-      service_id: selectedServiceId.value,
-      cost_limit: Number(serviceCreditForm.value.cost_limit),
-      billing_type: serviceCreditForm.value.billing_type
-    })
-    showAlert(`連携サービス「${selectedServiceId.value}」の月次総クレジット上限を設定しました。`, 'success')
-    showServiceCreditModal.value = false
-    await fetchServiceReport()
-    await fetchAllData()
-  } catch (err: any) {
-    showAlert(`上限更新に失敗しました: ${err.message}`, 'error')
-  } finally {
-    isLoading.value = false
-  }
-}
-
-// テナント個別モーダル操作
-function openCreditModal(item: TenantLlmUsage) {
-  editingCreditTenant.value = item
-  creditForm.value = {
-    cost_limit: item.service_cost_limit_usd || 0,
-    billing_type: item.billing_type || (item.service_cost_limit_usd > 0 ? 'capped' : 'payg')
-  }
-  showCreditModal.value = true
-}
-
-async function submitUpdateCredit() {
-  if (!editingCreditTenant.value) return
-  isLoading.value = true
-  try {
-    await client.updateLimits({
-      service_id: selectedServiceId.value,
-      tenant_id: editingCreditTenant.value.tenant_id,
-      cost_limit: Number(creditForm.value.cost_limit),
-      billing_type: creditForm.value.billing_type
-    })
-    showAlert(`テナント「${editingCreditTenant.value.tenant_name}」の個別上限を設定しました。`, 'success')
-    showCreditModal.value = false
-    editingCreditTenant.value = null
-    await fetchAllData()
-  } catch (err: any) {
-    showAlert(`個別上限更新に失敗しました: ${err.message}`, 'error')
-  } finally {
-    isLoading.value = false
-  }
-}
-
 onMounted(() => {
   fetchAllData()
-  fetchServiceReport()
 })
 </script>
 
@@ -303,9 +538,23 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2.5">
+        <!-- 接続先設定ボタン -->
         <button
-          @click="fetchAllData(); fetchServiceReport()"
+          @click="openSettingsModal"
+          class="group px-3 py-2 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-indigo-500/50 rounded-xl flex items-center gap-2 transition-all cursor-pointer shadow-sm text-xs"
+          title="接続エンドポイント設定"
+        >
+          <Server class="w-3.5 h-3.5 text-indigo-400 group-hover:scale-110 transition-transform" />
+          <span class="text-slate-400 font-mono text-[11px] max-w-[140px] truncate">
+            {{ currentApiBaseUrl || '(同一ホスト/プロキシ)' }}
+          </span>
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <Settings class="w-3.5 h-3.5 text-slate-400 group-hover:rotate-45 transition-transform" />
+        </button>
+
+        <button
+          @click="fetchAllData()"
           :disabled="isLoading"
           class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all active:scale-95 cursor-pointer"
         >
@@ -328,19 +577,20 @@ onMounted(() => {
     </div>
 
     <!-- 4大メトリクスカード -->
+    <!-- 4大メトリクスカード (全サービス合算) -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-lg">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">監視テナント数</span>
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">連携サービス &amp; テナント</span>
           <div class="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
             <Users class="w-4 h-4" />
           </div>
         </div>
         <div class="mt-3 flex items-baseline gap-2">
           <span class="text-2xl sm:text-3xl font-black text-white">{{ tenantUsages.length }}</span>
-          <span class="text-xs text-slate-500 font-medium">社</span>
+          <span class="text-xs text-slate-500 font-medium">テナント</span>
         </div>
-        <p class="mt-1 text-[11px] text-slate-400">稼働中: {{ activeTenantsCount }} 社</p>
+        <p class="mt-1 text-[11px] text-slate-400">対象サービス: {{ currentServicesList.length }} 件</p>
       </div>
 
       <div class="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-lg">
@@ -365,17 +615,17 @@ onMounted(() => {
           </div>
         </div>
         <div class="mt-3 flex items-baseline gap-2">
-          <span class="text-2xl sm:text-3xl font-black text-emerald-400">${{ serviceTotalCost.toFixed(4) }}</span>
+          <span class="text-2xl sm:text-3xl font-black text-emerald-400">${{ aggregateTotalCostUSD.toFixed(4) }}</span>
           <span class="text-xs text-slate-500 font-medium">USD</span>
         </div>
         <p class="mt-1 text-[11px] text-slate-400">
-          上限: {{ serviceCostLimit > 0 ? `$${serviceCostLimit.toFixed(2)}` : '無制限' }}
+          親枠合算上限: {{ totalServiceCostLimit > 0 ? `$${totalServiceCostLimit.toFixed(2)}` : '無制限' }}
         </p>
       </div>
 
       <div class="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-lg">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">クォータ超過社数</span>
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">クォータ超過件数</span>
           <div class="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
             <AlertTriangle class="w-4 h-4" />
           </div>
@@ -388,35 +638,6 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- サービス親枠月次クレジット設定バナー -->
-    <div class="bg-slate-900/90 rounded-2xl border border-indigo-900/60 p-5 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-      <div class="space-y-1">
-        <div class="flex items-center gap-2">
-          <Sparkles class="w-4 h-4 text-indigo-400" />
-          <span class="text-sm font-bold text-white">連携サービス親枠 (Service ID: {{ selectedServiceId }}) 月次総クレジット</span>
-        </div>
-        <p class="text-xs text-slate-400">
-          全テナント合計消費: <span class="font-mono text-indigo-300 font-bold">${{ serviceTotalCost.toFixed(4) }}</span> / 
-          上限: <span class="font-mono text-white font-bold">{{ serviceCostLimit > 0 ? `$${serviceCostLimit.toFixed(2)}` : '無制限 (従量課金)' }}</span>
-        </p>
-        <div v-if="serviceCostLimit > 0" class="w-64 sm:w-96 bg-slate-800 rounded-full h-2 mt-2 overflow-hidden">
-          <div
-            class="h-full rounded-full transition-all"
-            :class="serviceUsagePercent > 90 ? 'bg-rose-500' : 'bg-indigo-500'"
-            :style="{ width: `${serviceUsagePercent}%` }"
-          ></div>
-        </div>
-      </div>
-
-      <button
-        @click="openServiceCreditModal"
-        class="px-4 py-2 bg-indigo-950 hover:bg-indigo-900 text-indigo-300 border border-indigo-700/80 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors shrink-0"
-      >
-        <Sliders class="w-3.5 h-3.5" />
-        <span>サービス総上限を変更</span>
-      </button>
-    </div>
-
     <!-- タブ切り替え -->
     <div class="flex items-center gap-2 border-b border-slate-800">
       <button
@@ -425,7 +646,7 @@ onMounted(() => {
         :class="activeTab === 'usage' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-400 hover:text-slate-200'"
       >
         <Users class="w-4 h-4" />
-        <span>テナント別消費一覧</span>
+        <span>クォータ &amp; 消費一覧</span>
       </button>
 
       <button
@@ -438,100 +659,296 @@ onMounted(() => {
       </button>
     </div>
 
-    <!-- ─── タブ 1: テナント別消費一覧 ──────────────────────────────────── -->
+    <!-- ─── タブ 1: クォータ & 消費一覧 ──────────────────────────────────── -->
     <div v-if="activeTab === 'usage'" class="space-y-6">
       
-      <!-- フィルタバー -->
-      <div class="flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div class="relative flex-1 max-w-md w-full">
-          <Search class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            v-model="searchQuery"
-            type="text"
-            placeholder="テナント名, テナントIDで検索..."
-            class="w-full bg-slate-900 border border-slate-700 rounded-xl pl-10 pr-4 py-2 text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-          />
+      <!-- フィルタバー (サービスID絞り込み、枠種別、状態、上限設定追加) -->
+      <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800">
+        <!-- 左側: サービスID絞り込み & 枠種別 -->
+        <div class="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          <div class="flex items-center gap-2 text-xs font-bold text-slate-300 shrink-0">
+            <Layers class="w-4 h-4 text-indigo-400" />
+            <span>サービス:</span>
+          </div>
+          <select
+            v-model="serviceFilter"
+            class="bg-slate-950 border border-slate-700 hover:border-indigo-500 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-sm"
+          >
+            <option value="all">すべてのサービス (全 {{ tenantUsages.length }} 件)</option>
+            <option v-for="svc in currentServicesList" :key="svc" :value="svc">
+              {{ svc }}
+            </option>
+          </select>
+
+          <span class="hidden sm:inline text-slate-700">|</span>
+
+          <!-- 枠種別フィルタ -->
+          <div class="flex items-center gap-1.5 text-xs">
+            <span class="text-slate-400 font-semibold text-[11px]">種別:</span>
+            <div class="flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800">
+              <button
+                v-for="s in [
+                  { key: 'all', label: 'すべて' },
+                  { key: 'service', label: '親枠 (サービス)' },
+                  { key: 'tenant', label: '個別枠 (テナント)' }
+                ]"
+                :key="s.key"
+                @click="scopeFilter = s.key as any"
+                class="px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                :class="scopeFilter === s.key
+                  ? 'bg-indigo-600 text-white font-bold shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200'"
+              >
+                {{ s.label }}
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div class="flex items-center gap-2 w-full sm:w-auto">
+        <!-- 右側: 状態フィルタ & 上限設定ボタン -->
+        <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end">
+          <div class="flex items-center gap-1.5">
+            <span class="text-slate-400 font-semibold text-[11px]">状態:</span>
+            <button
+              v-for="f in ['all', 'normal', 'exceeded']"
+              :key="f"
+              @click="quotaFilter = f as any"
+              class="px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors capitalize cursor-pointer"
+              :class="quotaFilter === f
+                ? 'bg-indigo-950 text-indigo-300 border-indigo-700 font-bold'
+                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
+            >
+              {{ f === 'all' ? 'すべて' : f === 'normal' ? '正常' : '超過 (429)' }}
+            </button>
+          </div>
+
+          <!-- クォータ上限設定ボタン -->
           <button
-            v-for="f in ['all', 'normal', 'exceeded']"
-            :key="f"
-            @click="quotaFilter = f as any"
-            class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors capitalize cursor-pointer"
-            :class="quotaFilter === f
-              ? 'bg-indigo-950 text-indigo-300 border-indigo-700 font-bold'
-              : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'"
+            @click="openQuotaModal()"
+            class="px-3.5 py-1.5 rounded-xl text-xs font-bold border border-indigo-600 bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 cursor-pointer transition-all shadow-md shadow-indigo-600/30 shrink-0"
+            title="サービス全体（親枠）またはテナント個別の上限を設定"
           >
-            {{ f === 'all' ? 'すべての状態' : f === 'normal' ? '正常' : '上限超過' }}
+            <Plus class="w-3.5 h-3.5" />
+            <span>クォータ・上限設定</span>
           </button>
         </div>
       </div>
 
-      <!-- テーブル & ドリルダウン分割 -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        <!-- 左側: テナント一覧テーブル (2カラム) -->
-        <div class="lg:col-span-2 bg-slate-900/60 rounded-2xl border border-slate-800 shadow-xl overflow-hidden">
+      <!-- フル幅: クォータ & 利用実績一覧テーブル -->
+      <div class="bg-slate-900/60 rounded-2xl border border-slate-800 shadow-xl overflow-hidden flex flex-col justify-between">
+        <div>
           <div class="p-4 border-b border-slate-800 flex items-center justify-between">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2.5">
               <Users class="w-4 h-4 text-indigo-400" />
-              <h2 class="text-sm font-bold text-white">テナント別利用量 &amp; クォータ</h2>
+              <h2 class="text-sm font-bold text-white">クォータ設定 &amp; 利用実績一覧</h2>
+              <span class="text-[11px] text-slate-500">（行をクリックすると詳細内訳を展開します）</span>
             </div>
-            <span class="text-xs text-slate-500 font-medium">該当: {{ filteredTenantUsages.length }} 社</span>
+            <span class="text-xs text-slate-400 font-medium">該当: <span class="text-indigo-400 font-mono font-bold">{{ totalFilteredCount }}</span> 件</span>
           </div>
 
           <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse text-xs">
               <thead>
-                <tr class="border-b border-slate-800 bg-slate-950/40 text-slate-400 font-semibold text-[11px] uppercase tracking-wider">
-                  <th class="py-3 px-4">テナント</th>
-                  <th class="py-3 px-4">総トークン数</th>
-                  <th class="py-3 px-4">当月推計コスト</th>
-                  <th class="py-3 px-4">状態</th>
+                <tr class="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-semibold text-[11px] uppercase tracking-wider">
+                  <th class="py-3 px-4 w-10"></th>
+                  <th class="py-3 px-4">サービス ID</th>
+                  <th class="py-3 px-4">対象 / テナント</th>
+                  <th class="py-3 px-3">種別</th>
+                  <th class="py-3 px-3">課金プラン</th>
+                  <th class="py-3 px-4 font-mono text-right">クォータ上限 (USD)</th>
+                  <th class="py-3 px-4 font-mono text-right">総トークン数</th>
+                  <th class="py-3 px-4 font-mono text-right">当月推計コスト</th>
+                  <th class="py-3 px-3 text-center">状態</th>
                   <th class="py-3 px-4 text-right">操作</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-800/60 text-slate-200">
-                <tr
-                  v-for="t in filteredTenantUsages"
-                  :key="t.tenant_id"
-                  @click="selectedTenant = t"
-                  class="hover:bg-slate-800/30 transition-colors cursor-pointer"
-                  :class="selectedTenant?.tenant_id === t.tenant_id ? 'bg-indigo-950/30 border-l-2 border-indigo-500' : ''"
-                >
-                  <td class="py-3 px-4">
-                    <div class="font-bold text-white">{{ t.tenant_name }}</div>
-                    <div class="text-[11px] font-mono text-slate-500">{{ t.tenant_id }}</div>
-                  </td>
-                  <td class="py-3 px-4 font-mono text-slate-300">
-                    {{ t.total_tokens.toLocaleString() }}
-                  </td>
-                  <td class="py-3 px-4 font-mono text-emerald-400 font-bold">
-                    ${{ t.service_total_cost_usd.toFixed(4) }}
-                  </td>
-                  <td class="py-3 px-4">
-                    <span
-                      class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
-                      :class="t.is_quota_exceeded
-                        ? 'bg-rose-950 text-rose-300 border-rose-800'
-                        : 'bg-emerald-950 text-emerald-300 border-emerald-800'"
-                    >
-                      {{ t.is_quota_exceeded ? '上限超過' : '正常' }}
-                    </span>
-                  </td>
-                  <td class="py-3 px-4 text-right">
-                    <button
-                      @click.stop="openCreditModal(t)"
-                      class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
-                    >
-                      上限設定
-                    </button>
-                  </td>
-                </tr>
-                <tr v-if="filteredTenantUsages.length === 0">
-                  <td colspan="5" class="py-8 text-center text-slate-500">
-                    該当するテナントは見つかりませんでした。
+                <template v-for="t in paginatedTenantUsages" :key="getRowKey(t)">
+                  <!-- メインデータ行 -->
+                  <tr
+                    @click="toggleRow(getRowKey(t))"
+                    class="hover:bg-slate-800/30 transition-colors cursor-pointer text-xs group"
+                    :class="[
+                      expandedRowKey === getRowKey(t) ? 'bg-indigo-950/20' : '',
+                      t.is_service_level ? 'bg-slate-900/30 font-semibold' : ''
+                    ]"
+                  >
+                    <!-- 展開トグルアイコン -->
+                    <td class="py-3 px-4 text-slate-500 group-hover:text-slate-300">
+                      <ChevronDown v-if="expandedRowKey === getRowKey(t)" class="w-3.5 h-3.5 text-indigo-400" />
+                      <ChevronRight v-else class="w-3.5 h-3.5" />
+                    </td>
+
+                    <!-- サービス ID -->
+                    <td class="py-3 px-4">
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-950 border border-slate-800 text-indigo-300 font-medium">
+                        {{ t.service_id || 'default' }}
+                      </span>
+                    </td>
+
+                    <!-- 対象 / テナント -->
+                    <td class="py-3 px-4">
+                      <div v-if="t.is_service_level" class="flex items-center gap-2">
+                        <span class="font-bold text-white">{{ t.tenant_name }}</span>
+                      </div>
+                      <div v-else>
+                        <div class="font-bold text-white">{{ t.tenant_name }}</div>
+                        <div class="text-[10px] font-mono text-slate-500">{{ t.tenant_id }}</div>
+                      </div>
+                    </td>
+
+                    <!-- 種別バッジ -->
+                    <td class="py-3 px-3">
+                      <span
+                        v-if="t.is_service_level"
+                        class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-950 text-indigo-300 border border-indigo-700/80"
+                      >
+                        親枠 (サービス)
+                      </span>
+                      <span
+                        v-else
+                        class="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-950 text-slate-400 border border-slate-800"
+                      >
+                        個別枠 (テナント)
+                      </span>
+                    </td>
+
+                    <!-- 課金プラン -->
+                    <td class="py-3 px-3">
+                      <span
+                        class="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase tracking-wider font-bold border"
+                        :class="t.billing_type === 'capped'
+                          ? 'bg-amber-950/60 text-amber-300 border-amber-800/80'
+                          : 'bg-cyan-950/60 text-cyan-300 border-cyan-800/80'"
+                      >
+                        {{ t.billing_type || 'payg' }}
+                      </span>
+                    </td>
+
+                    <!-- クォータ上限 -->
+                    <td class="py-3 px-4 font-mono text-right">
+                      <span v-if="t.service_cost_limit_usd > 0" class="text-white font-bold">
+                        ${{ t.service_cost_limit_usd.toFixed(2) }}
+                      </span>
+                      <span v-else class="text-slate-500 text-[11px]">
+                        無制限
+                      </span>
+                    </td>
+
+                    <!-- 総トークン数 -->
+                    <td class="py-3 px-4 font-mono text-slate-300 text-right">
+                      {{ t.total_tokens.toLocaleString() }}
+                    </td>
+
+                    <!-- 当月推計コスト -->
+                    <td class="py-3 px-4 font-mono text-emerald-400 font-bold text-right">
+                      ${{ t.service_total_cost_usd.toFixed(4) }}
+                    </td>
+
+                    <!-- 状態 -->
+                    <td class="py-3 px-3 text-center">
+                      <span
+                        class="px-2 py-0.5 rounded-full text-[10px] font-bold border inline-block"
+                        :class="t.is_quota_exceeded
+                          ? 'bg-rose-950 text-rose-300 border-rose-800'
+                          : 'bg-emerald-950 text-emerald-300 border-emerald-800'"
+                      >
+                        {{ t.is_quota_exceeded ? '超過 (429)' : '正常' }}
+                      </span>
+                    </td>
+
+                    <!-- 操作 -->
+                    <td class="py-3 px-4 text-right">
+                      <button
+                        @click.stop="openQuotaModal(t)"
+                        class="px-2.5 py-1 bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border border-slate-700/80"
+                      >
+                        設定変更
+                      </button>
+                    </td>
+                  </tr>
+
+                  <!-- アコーディオン展開行 (詳細内訳) -->
+                  <tr v-if="expandedRowKey === getRowKey(t)" class="bg-slate-950/80 border-y border-slate-800/80">
+                    <td colspan="10" class="p-4 sm:px-6">
+                      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                        <!-- トークン内訳 -->
+                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80 space-y-2">
+                          <div class="flex items-center justify-between text-slate-400 font-semibold text-[11px]">
+                            <span>トークン種別内訳</span>
+                            <span class="font-mono text-white">{{ t.total_tokens.toLocaleString() }} tokens</span>
+                          </div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">Prompt:</span>
+                            <span class="font-mono text-indigo-300 font-bold">
+                              {{ t.prompt_tokens.toLocaleString() }}
+                              <span v-if="t.total_tokens > 0">({{ Math.round((t.prompt_tokens / t.total_tokens) * 100) }}%)</span>
+                            </span>
+                          </div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">Completion:</span>
+                            <span class="font-mono text-cyan-300 font-bold">
+                              {{ t.completion_tokens.toLocaleString() }}
+                              <span v-if="t.total_tokens > 0">({{ Math.round((t.completion_tokens / t.total_tokens) * 100) }}%)</span>
+                            </span>
+                          </div>
+                          <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden flex">
+                            <div
+                              class="bg-indigo-500 h-full"
+                              :style="{ width: `${t.total_tokens > 0 ? (t.prompt_tokens / t.total_tokens) * 100 : 0}%` }"
+                            ></div>
+                            <div
+                              class="bg-cyan-500 h-full"
+                              :style="{ width: `${t.total_tokens > 0 ? (t.completion_tokens / t.total_tokens) * 100 : 0}%` }"
+                            ></div>
+                          </div>
+                        </div>
+
+                        <!-- 残枠状況 -->
+                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80 space-y-2">
+                          <div class="text-slate-400 font-semibold text-[11px]">クォータ残枠サマリ</div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">設定上限:</span>
+                            <span class="font-mono text-white font-bold">
+                              {{ t.service_cost_limit_usd > 0 ? `$${t.service_cost_limit_usd.toFixed(2)}` : '無制限 (従量課金)' }}
+                            </span>
+                          </div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">当月利用済コスト:</span>
+                            <span class="font-mono text-emerald-400 font-bold">${{ t.service_total_cost_usd.toFixed(4) }}</span>
+                          </div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">残り利用可能枠:</span>
+                            <span class="font-mono text-indigo-300 font-bold">
+                              {{ t.service_cost_limit_usd > 0 ? `$${Math.max(0, t.service_cost_limit_usd - t.service_total_cost_usd).toFixed(4)}` : '無制限' }}
+                            </span>
+                          </div>
+                        </div>
+
+                        <!-- モデル内訳または識別子情報 -->
+                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80 space-y-2">
+                          <div class="text-slate-400 font-semibold text-[11px]">コンテキスト情報</div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">サービス:</span>
+                            <span class="font-mono text-indigo-300">{{ t.service_id }}</span>
+                          </div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">テナントID:</span>
+                            <span class="font-mono text-slate-300">{{ t.tenant_id || '(サービス全体枠のためなし)' }}</span>
+                          </div>
+                          <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">集計対象月:</span>
+                            <span class="font-mono text-slate-400">{{ t.month || '当月' }}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
+
+                <tr v-if="paginatedTenantUsages.length === 0">
+                  <td colspan="10" class="py-8 text-center text-slate-500">
+                    該当するレコードは見つかりませんでした。
                   </td>
                 </tr>
               </tbody>
@@ -539,53 +956,55 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- 右側: 選択テナント詳細ドリルダウン (1カラム) -->
-        <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 shadow-xl space-y-4">
-          <div class="flex items-center gap-2 pb-3 border-b border-slate-800">
-            <PieChart class="w-4 h-4 text-indigo-400" />
-            <h3 class="text-sm font-bold text-white">テナント詳細内訳</h3>
-          </div>
-
-          <div v-if="selectedTenant" class="space-y-4 text-xs">
-            <div>
-              <span class="text-slate-400">対象テナント:</span>
-              <div class="text-base font-bold text-white mt-0.5">{{ selectedTenant.tenant_name }}</div>
-              <div class="font-mono text-slate-500 text-[11px]">{{ selectedTenant.tenant_id }}</div>
-            </div>
-
-            <div class="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
-              <div class="flex justify-between">
-                <span class="text-slate-400">Prompt トークン:</span>
-                <span class="font-mono text-indigo-300 font-bold">{{ selectedTenant.prompt_tokens.toLocaleString() }} ({{ selectedPromptRatio }}%)</span>
-              </div>
-              <div class="flex justify-between">
-                <span class="text-slate-400">Completion トークン:</span>
-                <span class="font-mono text-cyan-300 font-bold">{{ selectedTenant.completion_tokens.toLocaleString() }} ({{ selectedCompletionRatio }}%)</span>
-              </div>
-              <!-- プログレスバー -->
-              <div class="w-full bg-slate-800 rounded-full h-2 overflow-hidden flex">
-                <div class="bg-indigo-500 h-full" :style="{ width: `${selectedPromptRatio}%` }"></div>
-                <div class="bg-cyan-500 h-full" :style="{ width: `${selectedCompletionRatio}%` }"></div>
-              </div>
-            </div>
-
-            <div class="space-y-1.5 pt-2 border-t border-slate-800">
-              <div class="flex justify-between">
-                <span class="text-slate-400">課金体系:</span>
-                <span class="font-mono text-slate-200 capitalize">{{ selectedTenant.billing_type }}</span>
-              </div>
-              <div class="flex justify-between">
-                <span class="text-slate-400">個別上限設定:</span>
-                <span class="font-mono text-slate-200">{{ selectedTenant.service_cost_limit_usd > 0 ? `$${selectedTenant.service_cost_limit_usd.toFixed(2)}` : '無制限' }}</span>
-              </div>
+        <!-- ページネーションコントロール -->
+        <div class="p-3.5 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400 bg-slate-950/40">
+          <div class="flex items-center gap-2">
+            <span>全 <strong class="text-white">{{ totalFilteredCount }}</strong> 件中</span>
+            <span class="font-mono text-slate-300">{{ totalFilteredCount > 0 ? startIndex + 1 : 0 }} - {{ endIndex }} 件を表示</span>
+            <span class="text-slate-600">|</span>
+            <div class="flex items-center gap-1.5">
+              <span>表示件数:</span>
+              <select
+                v-model.number="pageSize"
+                class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-0.5 text-xs text-slate-200 focus:outline-none cursor-pointer"
+              >
+                <option v-for="size in pageSizeOptions" :key="size" :value="size">{{ size }} 件</option>
+              </select>
             </div>
           </div>
 
-          <div v-else class="py-8 text-center text-slate-500 text-xs">
-            左の一覧からテナントを選択してください。
+          <div class="flex items-center gap-1.5">
+            <button
+              @click="prevPage"
+              :disabled="currentPage <= 1"
+              class="px-2.5 py-1 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-300 font-medium transition-colors cursor-pointer"
+            >
+              前へ
+            </button>
+            
+            <div class="flex items-center gap-1">
+              <button
+                v-for="p in totalPages"
+                :key="p"
+                @click="goToPage(p)"
+                class="w-7 h-7 rounded-lg text-xs font-mono font-medium flex items-center justify-center border transition-all cursor-pointer"
+                :class="currentPage === p
+                  ? 'bg-indigo-600 border-indigo-500 text-white font-bold shadow-md shadow-indigo-600/30'
+                  : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'"
+              >
+                {{ p }}
+              </button>
+            </div>
+
+            <button
+              @click="nextPage"
+              :disabled="currentPage >= totalPages"
+              class="px-2.5 py-1 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-300 font-medium transition-colors cursor-pointer"
+            >
+              次へ
+            </button>
           </div>
         </div>
-
       </div>
     </div>
 
@@ -624,103 +1043,227 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- ─── モーダル: サービス総上限設定 ──────────────────────────────── -->
-    <div v-if="showServiceCreditModal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <!-- ─── モーダル: クォータ・上限設定 (サービス親枠 / テナント個別) ──────────── -->
+    <div v-if="showQuotaModal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
       <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h3 class="text-base font-bold text-white">サービス総クレジット上限設定</h3>
-          <button @click="showServiceCreditModal = false" class="text-slate-400 hover:text-white">&times;</button>
+          <div>
+            <h3 class="text-base font-bold text-white">クォータ・上限設定</h3>
+            <p class="text-xs text-slate-400 mt-0.5">
+              {{ quotaForm.tenant_id ? `テナント個別上限 (${quotaForm.tenant_id})` : 'サービス全体親枠上限' }}
+            </p>
+          </div>
+          <button @click="showQuotaModal = false" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
         </div>
 
         <div class="space-y-4 text-xs">
           <div>
-            <label class="block font-semibold text-slate-300 mb-1">月次総上限 (USD)</label>
+            <label class="block font-semibold text-slate-300 mb-1">対象サービス (Service ID) <span class="text-rose-400">*</span></label>
+            <select
+              v-model="quotaForm.service_id"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500 cursor-pointer"
+            >
+              <option v-for="svc in currentServicesList" :key="svc" :value="svc">
+                {{ svc }}
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block font-semibold text-slate-300">対象テナント (Tenant ID)</label>
+              <span class="text-[10px] text-indigo-400 font-medium">※空欄時はサービス全体枠</span>
+            </div>
             <input
-              v-model.number="serviceCreditForm.cost_limit"
+              v-model="quotaForm.tenant_id"
+              type="text"
+              placeholder="未指定時はサービス全体の上限（親枠）"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500"
+            />
+            <p class="text-[11px] text-slate-400 mt-1">
+              テナントIDを指定すると「個別上限」、空欄の場合は「サービス全体上限（親枠）」として保存されます。
+            </p>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">月次コスト上限 (USD, 0 = 無制限)</label>
+            <input
+              v-model.number="quotaForm.cost_limit"
               type="number"
               step="0.01"
               min="0"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 focus:outline-none focus:border-indigo-500"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500"
             />
           </div>
 
           <div>
             <label class="block font-semibold text-slate-300 mb-1">課金モード</label>
             <select
-              v-model="serviceCreditForm.billing_type"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 focus:outline-none focus:border-indigo-500"
+              v-model="quotaForm.billing_type"
+              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer"
             >
               <option value="capped">Capped (上限到達時に 429 遮断)</option>
-              <option value="pay_as_you_go">Pay As You Go (従量課金 / 上限なし)</option>
+              <option value="pay_as_you_go">Pay As You Go (従量課金)</option>
             </select>
           </div>
         </div>
 
         <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
           <button
-            @click="showServiceCreditModal = false"
-            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
+            @click="showQuotaModal = false"
+            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
           >
             キャンセル
           </button>
           <button
-            @click="submitUpdateServiceCredit"
-            class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold"
+            @click="submitUpdateQuota"
+            :disabled="isLoading"
+            class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/30"
           >
-            保存する
+            <CheckCircle2 class="w-3.5 h-3.5" />
+            <span>設定を保存</span>
           </button>
         </div>
       </div>
     </div>
 
-    <!-- ─── モーダル: テナント個別上限設定 ────────────────────────────── -->
-    <div v-if="showCreditModal && editingCreditTenant" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
+    <!-- モーダル: 接続エンドポイント設定 -->
+    <div v-if="showSettingsModal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
-            <h3 class="text-base font-bold text-white">個別クレジット上限設定</h3>
-            <p class="text-xs text-slate-400 mt-0.5">{{ editingCreditTenant.tenant_name }}</p>
+          <div class="flex items-center gap-2.5">
+            <div class="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              <Settings class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-white">接続エンドポイント設定</h3>
+              <p class="text-[11px] text-slate-400">Nginx / Tollgate リバースプロキシ・Gateway の接続 URL 変更</p>
+            </div>
           </div>
-          <button @click="showCreditModal = false" class="text-slate-400 hover:text-white">&times;</button>
+          <button @click="showSettingsModal = false" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
         </div>
 
         <div class="space-y-4 text-xs">
           <div>
-            <label class="block font-semibold text-slate-300 mb-1">月次個別上限 (USD, 0 = 無制限)</label>
-            <input
-              v-model.number="creditForm.cost_limit"
-              type="number"
-              step="0.01"
-              min="0"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 focus:outline-none focus:border-indigo-500"
-            />
+            <div class="flex items-center justify-between mb-1">
+              <label class="font-semibold text-slate-300">API Base URL (エンドポイント)</label>
+              <span class="text-[10px] text-slate-500 font-mono">
+                環境変数: {{ defaultEnvBaseUrl || '(未指定)' }}
+              </span>
+            </div>
+            <div class="relative">
+              <input
+                v-model="settingsForm.apiBaseUrl"
+                type="text"
+                placeholder="例: http://localhost:8080 または /api/kura"
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1">
+              ※ 空文字の場合は同一オリジン（<code>/v1/...</code>）または Vite プロキシを使用します。
+            </p>
           </div>
 
           <div>
-            <label class="block font-semibold text-slate-300 mb-1">課金モード</label>
-            <select
-              v-model="creditForm.billing_type"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="capped">Capped (個別上限で遮断)</option>
-              <option value="payg">PAYG (従量課金)</option>
-            </select>
+            <div class="flex items-center justify-between mb-1">
+              <label class="font-semibold text-slate-300">Admin API Key (管理者キー)</label>
+              <span class="text-[10px] text-slate-500 font-mono">
+                {{ currentAdminKey ? '設定済み' : '未設定' }}
+              </span>
+            </div>
+            <div class="relative">
+              <input
+                v-model="settingsForm.adminKey"
+                type="password"
+                placeholder="X-Admin-API-Key (ADMIN_API_KEY)"
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1">
+              ※ 利用量取得・上限変更に必要な管理者認証キーです。
+            </p>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="font-semibold text-slate-300">サービス ID (Service ID)</label>
+              <span class="text-[10px] text-slate-500 font-mono">
+                選択中: {{ settingsForm.serviceId }}
+              </span>
+            </div>
+            <div class="relative">
+              <input
+                v-model="settingsForm.serviceId"
+                list="kura-registered-services"
+                type="text"
+                placeholder="例: itcp-service"
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+              />
+              <datalist id="kura-registered-services">
+                <option v-for="svc in currentServicesList" :key="svc" :value="svc" />
+              </datalist>
+            </div>
+            <!-- 登録済みサービスクイック選択 -->
+            <div class="flex flex-wrap items-center gap-1.5 mt-2">
+              <span class="text-[10px] text-slate-500">候補:</span>
+              <button
+                v-for="svc in currentServicesList"
+                :key="svc"
+                type="button"
+                @click="settingsForm.serviceId = svc"
+                class="px-2 py-0.5 rounded-lg text-[10px] font-mono border transition-all cursor-pointer"
+                :class="settingsForm.serviceId === svc
+                  ? 'bg-indigo-600/30 border-indigo-500 text-indigo-300'
+                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'"
+              >
+                {{ svc }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 接続テスト結果 -->
+          <div v-if="testResult" class="p-3 rounded-xl border text-xs" :class="testResult.success ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-rose-950/40 border-rose-800 text-rose-300'">
+            <div class="flex items-center gap-2">
+              <CheckCircle2 v-if="testResult.success" class="w-4 h-4 text-emerald-400 shrink-0" />
+              <AlertTriangle v-else class="w-4 h-4 text-rose-400 shrink-0" />
+              <span class="font-bold">{{ testResult.success ? '接続テスト成功' : '接続テスト失敗' }}</span>
+              <span v-if="testResult.latencyMs !== undefined" class="text-[10px] opacity-75 font-mono">({{ testResult.latencyMs }}ms)</span>
+            </div>
+            <p class="mt-1 text-[11px] opacity-90 break-all">{{ testResult.message }}</p>
           </div>
         </div>
 
-        <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
-          <button
-            @click="showCreditModal = false"
-            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
-          >
-            キャンセル
-          </button>
-          <button
-            @click="submitUpdateCredit"
-            class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold"
-          >
-            保存する
-          </button>
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+          <div class="flex items-center gap-2">
+            <button
+              @click="testConnection"
+              :disabled="isTesting"
+              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-indigo-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isTesting }" />
+              <span>接続テスト</span>
+            </button>
+            <button
+              @click="resetSettings"
+              class="px-3 py-2 text-slate-400 hover:text-slate-200 text-xs font-medium cursor-pointer"
+            >
+              初期値に戻す
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              @click="showSettingsModal = false"
+              class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              キャンセル
+            </button>
+            <button
+              @click="saveSettings"
+              class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/30 cursor-pointer transition-all"
+            >
+              保存して接続
+            </button>
+          </div>
         </div>
       </div>
     </div>

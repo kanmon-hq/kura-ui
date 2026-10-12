@@ -6,6 +6,7 @@ export interface TenantOption {
 }
 
 export interface TenantLlmUsage {
+  service_id?: string
   tenant_id: string
   tenant_name: string
   plan_id: string
@@ -19,6 +20,8 @@ export interface TenantLlmUsage {
   prompt_tokens: number
   completion_tokens: number
   is_quota_exceeded: boolean
+  is_service_level?: boolean
+  models?: Record<string, any>
 }
 
 export interface ServiceMonthlyReport {
