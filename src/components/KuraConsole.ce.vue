@@ -163,12 +163,11 @@ function selectService(serviceId: string) {
   fetchAllData()
 }
 
-// 設定モーダル状態管理
+// 設定モーダル状態管理 (API Base URL & Admin API Key)
 const showSettingsModal = ref(false)
 const settingsForm = ref({
   apiBaseUrl: '',
-  adminKey: '',
-  serviceId: ''
+  adminKey: ''
 })
 const isTesting = ref(false)
 const testResult = ref<{ success: boolean; message: string; latencyMs?: number } | null>(null)
@@ -176,8 +175,7 @@ const testResult = ref<{ success: boolean; message: string; latencyMs?: number }
 function openSettingsModal() {
   settingsForm.value = {
     apiBaseUrl: currentApiBaseUrl.value,
-    adminKey: currentAdminKey.value,
-    serviceId: currentServiceId.value
+    adminKey: currentAdminKey.value
   }
   testResult.value = null
   showSettingsModal.value = true
@@ -212,21 +210,10 @@ async function testConnection() {
 function saveSettings() {
   currentApiBaseUrl.value = settingsForm.value.apiBaseUrl.trim()
   currentAdminKey.value = settingsForm.value.adminKey.trim()
-  const newSvc = settingsForm.value.serviceId.trim() || 'itcp-service'
-  currentServiceId.value = newSvc
-  selectedServiceId.value = newSvc
-
-  if (!currentServicesList.value.includes(newSvc)) {
-    currentServicesList.value.push(newSvc)
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
-    }
-  }
 
   if (typeof window !== 'undefined') {
     localStorage.setItem('kura_ui_api_base_url', currentApiBaseUrl.value)
     localStorage.setItem('kura_ui_admin_key', currentAdminKey.value)
-    localStorage.setItem('kura_ui_service_id', currentServiceId.value)
   }
 
   client.setBaseUrl(currentApiBaseUrl.value)
@@ -240,13 +227,10 @@ function resetSettings() {
   if (typeof window !== 'undefined') {
     localStorage.removeItem('kura_ui_api_base_url')
     localStorage.removeItem('kura_ui_admin_key')
-    localStorage.removeItem('kura_ui_service_id')
   }
 
   currentApiBaseUrl.value = props.apiBaseUrl || getDefaultApiBaseUrl()
   currentAdminKey.value = props.adminKey || getDefaultAdminKey()
-  currentServiceId.value = props.serviceId || getDefaultServiceId()
-  selectedServiceId.value = currentServiceId.value
 
   client.setBaseUrl(currentApiBaseUrl.value)
   client.setAdminKey(currentAdminKey.value)
@@ -284,7 +268,6 @@ const serviceReportsMap = ref<Record<string, ServiceMonthlyReport>>({})
 // フィルタ & ページネーション状態
 const serviceFilter = ref<string>('all')
 const scopeFilter = ref<'all' | 'service' | 'tenant'>('all')
-const quotaFilter = ref<'all' | 'normal' | 'exceeded'>('all')
 const currentPage = ref(1)
 const pageSize = ref(10)
 const pageSizeOptions = [10, 20, 50]
@@ -302,6 +285,9 @@ function toggleRow(key: string) {
 
 // 統一クォータ・上限設定モーダル
 const showQuotaModal = ref(false)
+const quotaModalMode = ref<'edit_service' | 'edit_tenant' | 'create'>('create')
+const newQuotaScope = ref<'service' | 'tenant'>('service')
+const isCustomService = ref(false)
 const quotaForm = ref({
   service_id: '',
   tenant_id: '',
@@ -311,13 +297,28 @@ const quotaForm = ref({
 
 function openQuotaModal(item?: TenantLlmUsage) {
   if (item) {
-    quotaForm.value = {
-      service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
-      tenant_id: item.is_service_level ? '' : item.tenant_id,
-      cost_limit: item.service_cost_limit_usd || 0,
-      billing_type: item.billing_type || 'capped'
+    isCustomService.value = false
+    if (item.is_service_level) {
+      quotaModalMode.value = 'edit_service'
+      quotaForm.value = {
+        service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
+        tenant_id: '',
+        cost_limit: item.service_cost_limit_usd || 0,
+        billing_type: item.billing_type || 'capped'
+      }
+    } else {
+      quotaModalMode.value = 'edit_tenant'
+      quotaForm.value = {
+        service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
+        tenant_id: item.tenant_id,
+        cost_limit: item.service_cost_limit_usd || 0,
+        billing_type: item.billing_type || 'capped'
+      }
     }
   } else {
+    isCustomService.value = false
+    quotaModalMode.value = 'create'
+    newQuotaScope.value = scopeFilter.value === 'tenant' ? 'tenant' : 'service'
     quotaForm.value = {
       service_id: serviceFilter.value !== 'all' ? serviceFilter.value : (currentServicesList.value[0] || 'itcp-service'),
       tenant_id: '',
@@ -334,10 +335,33 @@ async function submitUpdateQuota() {
     showAlert('サービスIDを指定してください。', 'error')
     return
   }
+
+  let isServiceLevel = false
+  let tenant = ''
+
+  if (quotaModalMode.value === 'edit_service') {
+    isServiceLevel = true
+    tenant = ''
+  } else if (quotaModalMode.value === 'edit_tenant') {
+    isServiceLevel = false
+    tenant = quotaForm.value.tenant_id.trim()
+  } else {
+    // 新規登録モード (create)
+    if (newQuotaScope.value === 'service') {
+      isServiceLevel = true
+      tenant = ''
+    } else {
+      isServiceLevel = false
+      tenant = quotaForm.value.tenant_id.trim()
+      if (!tenant) {
+        showAlert('個別枠を設定する場合はテナントIDを入力してください。', 'error')
+        return
+      }
+    }
+  }
+
   isLoading.value = true
   try {
-    const tenant = quotaForm.value.tenant_id.trim()
-    const isServiceLevel = !tenant
     await client.updateLimits({
       service_id: svc,
       tenant_id: isServiceLevel ? undefined : tenant,
@@ -345,10 +369,18 @@ async function submitUpdateQuota() {
       billing_type: quotaForm.value.billing_type
     })
 
+    // 新規サービスIDなら登録サービス一覧に追加して永続化
+    if (!currentServicesList.value.includes(svc)) {
+      currentServicesList.value.push(svc)
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
+      }
+    }
+
     if (isServiceLevel) {
       showAlert(`サービス「${svc}」の親枠クレジット上限を更新しました。`, 'success')
     } else {
-      showAlert(`テナント「${tenant}」の個別クレジット上限を更新しました。`, 'success')
+      showAlert(`テナント「${tenant}」（サービス: ${svc}）の個別クレジット上限を更新しました。`, 'success')
     }
     showQuotaModal.value = false
     await fetchAllData()
@@ -385,7 +417,7 @@ const totalServiceCostLimit = computed(() => {
   return Object.values(serviceReportsMap.value).reduce((sum, rep) => sum + (rep.cost_limit || 0), 0)
 })
 
-// 一覧フィルタ (サービスID、枠種別、状態)
+// 一覧フィルタ (サービスID、枠種別)
 const filteredTenantUsages = computed(() => {
   let list = tenantUsages.value
   if (serviceFilter.value !== 'all') {
@@ -395,11 +427,6 @@ const filteredTenantUsages = computed(() => {
     list = list.filter((t) => t.is_service_level)
   } else if (scopeFilter.value === 'tenant') {
     list = list.filter((t) => !t.is_service_level)
-  }
-  if (quotaFilter.value === 'normal') {
-    list = list.filter((t) => !t.is_quota_exceeded)
-  } else if (quotaFilter.value === 'exceeded') {
-    list = list.filter((t) => t.is_quota_exceeded)
   }
   return list
 })
@@ -414,7 +441,7 @@ const paginatedTenantUsages = computed(() => {
   return filteredTenantUsages.value.slice(startIndex.value, endIndex.value)
 })
 
-watch([serviceFilter, scopeFilter, quotaFilter, pageSize], () => {
+watch([serviceFilter, scopeFilter, pageSize], () => {
   currentPage.value = 1
 })
 
@@ -705,24 +732,8 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- 右側: 状態フィルタ & 上限設定ボタン -->
-        <div class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-between lg:justify-end">
-          <div class="flex items-center gap-1.5">
-            <span class="text-slate-400 font-semibold text-[11px]">状態:</span>
-            <button
-              v-for="f in ['all', 'normal', 'exceeded']"
-              :key="f"
-              @click="quotaFilter = f as any"
-              class="px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors capitalize cursor-pointer"
-              :class="quotaFilter === f
-                ? 'bg-indigo-950 text-indigo-300 border-indigo-700 font-bold'
-                : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-            >
-              {{ f === 'all' ? 'すべて' : f === 'normal' ? '正常' : '超過 (429)' }}
-            </button>
-          </div>
-
-          <!-- クォータ上限設定ボタン -->
+        <!-- 右側: クォータ上限設定ボタン -->
+        <div class="flex items-center gap-2.5 w-full lg:w-auto justify-end">
           <button
             @click="openQuotaModal()"
             class="px-3.5 py-1.5 rounded-xl text-xs font-bold border border-indigo-600 bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 cursor-pointer transition-all shadow-md shadow-indigo-600/30 shrink-0"
@@ -1048,43 +1059,155 @@ onMounted(() => {
       <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
-            <h3 class="text-base font-bold text-white">クォータ・上限設定</h3>
+            <h3 class="text-base font-bold text-white">
+              {{ quotaModalMode === 'edit_service' ? '親枠（サービス全体）上限設定' : quotaModalMode === 'edit_tenant' ? 'テナント個別枠 上限設定' : 'クォータ・上限設定の登録' }}
+            </h3>
             <p class="text-xs text-slate-400 mt-0.5">
-              {{ quotaForm.tenant_id ? `テナント個別上限 (${quotaForm.tenant_id})` : 'サービス全体親枠上限' }}
+              {{ quotaModalMode === 'edit_service' ? 'サービス配下全体の共通総上限クレジットを更新します' : quotaModalMode === 'edit_tenant' ? `テナント「${quotaForm.tenant_id}」の個別クレジット枠を更新します` : '親枠または個別テナント枠を新たに登録・設定します' }}
             </p>
           </div>
           <button @click="showQuotaModal = false" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
         </div>
 
         <div class="space-y-4 text-xs">
-          <div>
-            <label class="block font-semibold text-slate-300 mb-1">対象サービス (Service ID) <span class="text-rose-400">*</span></label>
-            <select
-              v-model="quotaForm.service_id"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500 cursor-pointer"
-            >
-              <option v-for="svc in currentServicesList" :key="svc" :value="svc">
-                {{ svc }}
-              </option>
-            </select>
-          </div>
-
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="block font-semibold text-slate-300">対象テナント (Tenant ID)</label>
-              <span class="text-[10px] text-indigo-400 font-medium">※空欄時はサービス全体枠</span>
+          <!-- 新規登録時のみ: 枠種別の選択タブ -->
+          <div v-if="quotaModalMode === 'create'" class="space-y-1.5">
+            <label class="block font-semibold text-slate-300">登録種別 (スコープ) <span class="text-rose-400">*</span></label>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                @click="newQuotaScope = 'service'"
+                class="px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center"
+                :class="newQuotaScope === 'service'
+                  ? 'bg-indigo-950 text-indigo-300 border-indigo-600 shadow-md shadow-indigo-950/50'
+                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
+              >
+                親枠 (サービス全体)
+              </button>
+              <button
+                type="button"
+                @click="newQuotaScope = 'tenant'"
+                class="px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center"
+                :class="newQuotaScope === 'tenant'
+                  ? 'bg-cyan-950 text-cyan-300 border-cyan-600 shadow-md shadow-cyan-950/50'
+                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
+              >
+                個別枠 (テナント)
+              </button>
             </div>
-            <input
-              v-model="quotaForm.tenant_id"
-              type="text"
-              placeholder="未指定時はサービス全体の上限（親枠）"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500"
-            />
-            <p class="text-[11px] text-slate-400 mt-1">
-              テナントIDを指定すると「個別上限」、空欄の場合は「サービス全体上限（親枠）」として保存されます。
+            <p class="text-[11px] text-slate-400">
+              {{ newQuotaScope === 'service' ? 'サービス配下の全テナントに適用される総上限（親枠）を設定します。' : '特定テナントに適用される個別上限（子枠）を設定します。' }}
             </p>
           </div>
 
+          <!-- 対象サービス (Service ID) -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block font-semibold text-slate-300">対象サービス (Service ID) <span class="text-rose-400">*</span></label>
+              <!-- 新規登録時のみ切り替えボタンを表示 -->
+              <button
+                v-if="quotaModalMode === 'create'"
+                type="button"
+                @click="() => {
+                  isCustomService = !isCustomService
+                  if (isCustomService) {
+                    quotaForm.service_id = ''
+                  } else {
+                    quotaForm.service_id = currentServicesList[0] || 'itcp-service'
+                  }
+                }"
+                class="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium transition-colors cursor-pointer"
+              >
+                {{ isCustomService ? '← 登録済み一覧から選択' : '＋ 新規サービスIDを入力' }}
+              </button>
+            </div>
+
+            <!-- 編集モードの場合: サービスIDは変更不可で固定表示 -->
+            <div v-if="quotaModalMode !== 'create'" class="px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
+              <span class="font-mono text-indigo-300 font-bold text-xs">{{ quotaForm.service_id }}</span>
+              <span class="text-[10px] text-slate-500 font-medium">※固定（変更不可）</span>
+            </div>
+
+            <!-- 新規作成 & 既存選択 -->
+            <div v-else-if="!isCustomService">
+              <select
+                v-model="quotaForm.service_id"
+                @change="() => {
+                  if (quotaForm.service_id === '__new__') {
+                    isCustomService = true
+                    quotaForm.service_id = ''
+                  }
+                }"
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500 cursor-pointer"
+              >
+                <option v-for="svc in currentServicesList" :key="svc" :value="svc">
+                  {{ svc }}
+                </option>
+                <option value="__new__">＋ 新しいサービスIDを直接入力...</option>
+              </select>
+            </div>
+
+            <!-- 新規作成 & 直接入力 -->
+            <div v-else class="space-y-1">
+              <input
+                v-model="quotaForm.service_id"
+                type="text"
+                placeholder="例: notification-service, auth-service, order-api"
+                class="w-full bg-slate-950 border border-indigo-500/80 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-400 shadow-sm shadow-indigo-500/10"
+                autofocus
+              />
+              <p class="text-[11px] text-indigo-300/80">
+                ※ 未登録の新しいサービス識別子を事前登録します。保存後に管理対象サービスへ自動追加されます。
+              </p>
+            </div>
+          </div>
+
+          <!-- 対象テナント (Tenant ID) -->
+          <div>
+            <label class="block font-semibold text-slate-300 mb-1">
+              対象テナント (Tenant ID)
+              <span v-if="quotaModalMode === 'create' && newQuotaScope === 'tenant'" class="text-rose-400">*</span>
+            </label>
+
+            <!-- 1. 親枠更新時: テナントID入力は不要・非表示 -->
+            <div v-if="quotaModalMode === 'edit_service'" class="px-3.5 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-slate-400 text-xs flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+                <span class="text-indigo-300 font-bold">サービス全体（親枠）</span>
+              </div>
+              <span class="text-[10px] text-slate-500">テナント指定なし</span>
+            </div>
+
+            <!-- 2. テナント個別更新時: テナントIDは固定表示 -->
+            <div v-else-if="quotaModalMode === 'edit_tenant'" class="px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
+              <span class="font-mono text-cyan-300 font-bold text-xs">{{ quotaForm.tenant_id }}</span>
+              <span class="text-[10px] text-slate-500 font-medium">※固定（変更不可）</span>
+            </div>
+
+            <!-- 3. 新規作成 - 親枠選択時 -->
+            <div v-else-if="newQuotaScope === 'service'" class="px-3.5 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-slate-400 text-xs flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+                <span class="text-indigo-300 font-bold">サービス全体（親枠）</span>
+              </div>
+              <span class="text-[10px] text-slate-500">入力不要（全テナント共通）</span>
+            </div>
+
+            <!-- 4. 新規作成 - 個別枠選択時 -->
+            <div v-else class="space-y-1">
+              <input
+                v-model="quotaForm.tenant_id"
+                type="text"
+                placeholder="例: tenant-a, tenant-finance, tenant-marketing"
+                class="w-full bg-slate-950 border border-cyan-700/80 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
+              />
+              <p class="text-[11px] text-cyan-300/80">
+                個別上限を設定するテナントの識別子を入力してください。
+              </p>
+            </div>
+          </div>
+
+          <!-- 月次コスト上限 (USD) -->
           <div>
             <label class="block font-semibold text-slate-300 mb-1">月次コスト上限 (USD, 0 = 無制限)</label>
             <input
@@ -1096,6 +1219,7 @@ onMounted(() => {
             />
           </div>
 
+          <!-- 課金モード -->
           <div>
             <label class="block font-semibold text-slate-300 mb-1">課金モード</label>
             <select
@@ -1184,42 +1308,7 @@ onMounted(() => {
             </p>
           </div>
 
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="font-semibold text-slate-300">サービス ID (Service ID)</label>
-              <span class="text-[10px] text-slate-500 font-mono">
-                選択中: {{ settingsForm.serviceId }}
-              </span>
-            </div>
-            <div class="relative">
-              <input
-                v-model="settingsForm.serviceId"
-                list="kura-registered-services"
-                type="text"
-                placeholder="例: itcp-service"
-                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder-slate-600 focus:outline-none focus:border-indigo-500"
-              />
-              <datalist id="kura-registered-services">
-                <option v-for="svc in currentServicesList" :key="svc" :value="svc" />
-              </datalist>
-            </div>
-            <!-- 登録済みサービスクイック選択 -->
-            <div class="flex flex-wrap items-center gap-1.5 mt-2">
-              <span class="text-[10px] text-slate-500">候補:</span>
-              <button
-                v-for="svc in currentServicesList"
-                :key="svc"
-                type="button"
-                @click="settingsForm.serviceId = svc"
-                class="px-2 py-0.5 rounded-lg text-[10px] font-mono border transition-all cursor-pointer"
-                :class="settingsForm.serviceId === svc
-                  ? 'bg-indigo-600/30 border-indigo-500 text-indigo-300'
-                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'"
-              >
-                {{ svc }}
-              </button>
-            </div>
-          </div>
+
 
           <!-- 接続テスト結果 -->
           <div v-if="testResult" class="p-3 rounded-xl border text-xs" :class="testResult.success ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-rose-950/40 border-rose-800 text-rose-300'">
