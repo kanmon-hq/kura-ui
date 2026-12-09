@@ -38,6 +38,7 @@ import type {
   ServiceMonthlyReport,
   HealthData,
   TenantOption,
+  TenantSummary,
   AdminNotification,
   AdminJobName,
   ModelUsage
@@ -679,8 +680,10 @@ async function fetchAllData() {
 
           // テナント一覧の統合: サーバー登録テナント + レポート内の実績テナント + props
           const tenantMap = new Map<string, string>()
+          const registeredTenantMap = new Map<string, TenantSummary>()
           for (const t of registeredTenants) {
             tenantMap.set(t.tenant_id, t.tenant_id)
+            registeredTenantMap.set(t.tenant_id, t)
           }
           if (rep?.tenants) {
             for (const tId of Object.keys(rep.tenants)) {
@@ -691,7 +694,7 @@ async function fetchAllData() {
             if (p.id) tenantMap.set(p.id, p.name || p.id)
           }
 
-          // テナント個別実績を取得
+          // テナント個別実績を取得し、登録済みテナント設定と月次レポート実績をマージ
           const tenantOptions: TenantOption[] = Array.from(tenantMap.entries()).map(([id, name]) => ({
             id,
             name
@@ -699,7 +702,29 @@ async function fetchAllData() {
 
           if (tenantOptions.length > 0) {
             const list = await client.fetchAllTenantsUsage(tenantOptions, svc)
-            allResults.push(...list)
+            const merged = list.map((row) => {
+              const reg = registeredTenantMap.get(row.tenant_id)
+              const repTenant = rep?.tenants?.[row.tenant_id]
+              const costLimit = reg ? reg.cost_limit : row.service_cost_limit_usd
+              const billingType = reg?.billing_type || row.billing_type
+              const totalCost = row.service_total_cost_usd > 0
+                ? row.service_total_cost_usd
+                : (repTenant?.total_cost_usd || 0)
+              const totalTokens = row.total_tokens > 0
+                ? row.total_tokens
+                : (repTenant?.total_tokens || 0)
+              const remaining = costLimit > 0 ? Math.max(0, costLimit - totalCost) : -1
+              return {
+                ...row,
+                billing_type: billingType,
+                service_cost_limit_usd: costLimit,
+                service_total_cost_usd: totalCost,
+                service_remaining_cost_usd: remaining,
+                tenant_remaining_cost_usd: remaining,
+                total_tokens: totalTokens
+              }
+            })
+            allResults.push(...merged)
           }
         } catch (e) {
           console.error(`Fetch data for service ${svc} failed:`, e)

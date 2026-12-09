@@ -122,27 +122,27 @@ export class KuraApiClient {
       serviceId: effectiveSvc
     })
 
-    const effectiveCostLimit =
-      data.tenant_cost_limit_usd && data.tenant_cost_limit_usd > 0
-        ? data.tenant_cost_limit_usd
-        : data.service_cost_limit_usd || 0
-
-    const effectiveRemaining =
-      data.tenant_remaining_cost_usd !== undefined && data.tenant_remaining_cost_usd >= 0
+    const tenantCostLimit = data.tenant_cost_limit_usd ?? 0
+    const tenantTotalCost = data.tenant_total_cost_usd ?? 0
+    const tenantRemaining =
+      data.tenant_remaining_cost_usd !== undefined
         ? data.tenant_remaining_cost_usd
-        : data.service_remaining_cost_usd ?? -1
+        : tenantCostLimit > 0
+          ? Math.max(0, tenantCostLimit - tenantTotalCost)
+          : -1
+    const tenantBillingType = data.tenant_billing_type || (tenantCostLimit > 0 ? 'capped' : 'pay_as_you_go')
 
     return {
       service_id: effectiveSvc,
       tenant_id: tenantId,
       tenant_name: tenantId,
-      plan_id: 'pay_as_you_go',
+      plan_id: tenantBillingType,
       month: data.month || '',
-      billing_type: data.billing_type || 'pay_as_you_go',
-      service_cost_limit_usd: effectiveCostLimit,
-      service_total_cost_usd: data.service_total_cost_usd || 0,
-      service_remaining_cost_usd: effectiveRemaining,
-      tenant_remaining_cost_usd: data.tenant_remaining_cost_usd ?? -1,
+      billing_type: tenantBillingType,
+      service_cost_limit_usd: tenantCostLimit,
+      service_total_cost_usd: tenantTotalCost,
+      service_remaining_cost_usd: tenantRemaining,
+      tenant_remaining_cost_usd: tenantRemaining,
       total_tokens: data.total_tokens || 0,
       prompt_tokens: data.prompt_tokens || 0,
       completion_tokens: data.completion_tokens || 0,
