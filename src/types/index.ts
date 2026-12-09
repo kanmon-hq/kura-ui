@@ -6,6 +6,7 @@ export interface TenantOption {
 }
 
 export interface TenantLlmUsage {
+  service_id?: string
   tenant_id: string
   tenant_name: string
   plan_id: string
@@ -19,6 +20,8 @@ export interface TenantLlmUsage {
   prompt_tokens: number
   completion_tokens: number
   is_quota_exceeded: boolean
+  is_service_level?: boolean
+  models?: Record<string, any>
 }
 
 export interface ServiceMonthlyReport {
@@ -29,6 +32,7 @@ export interface ServiceMonthlyReport {
   cost_limit: number
   billing_type: string
   models?: Record<string, any>
+  tenants?: Record<string, any>
 }
 
 export interface HealthData {
@@ -41,4 +45,19 @@ export interface UpdateCreditLimitInput {
   tenant_id?: string
   cost_limit: number
   billing_type: string
+}
+
+export interface ServiceSummary {
+  service_id: string
+  billing_type: string
+  cost_limit: number
+  updated_at?: string
+}
+
+export interface TenantSummary {
+  service_id: string
+  tenant_id: string
+  billing_type: string
+  cost_limit: number
+  updated_at?: string
 }

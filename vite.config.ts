@@ -1,10 +1,12 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import dts from 'vite-plugin-dts'
 import { resolve } from 'path'
 
 export default defineConfig({
   plugins: [
+    tailwindcss(),
     vue({
       customElement: true,
     }),
@@ -14,7 +16,24 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      '@': resolve(__dirname, 'src')
+      '@': resolve(import.meta.dirname, 'src')
+    }
+  },
+  server: {
+    port: 5173,
+    proxy: {
+      '/v1': {
+        target: 'http://localhost:8080',
+        changeOrigin: true
+      },
+      '/livez': {
+        target: 'http://localhost:8080',
+        changeOrigin: true
+      },
+      '/readyz': {
+        target: 'http://localhost:8080',
+        changeOrigin: true
+      }
     }
   },
   define: {
@@ -22,12 +41,12 @@ export default defineConfig({
   },
   build: {
     lib: {
-      entry: resolve(__dirname, 'src/index.ts'),
+      entry: resolve(import.meta.dirname, 'src/index.ts'),
       name: 'KuraUI',
       fileName: (format) => `kura-ui.${format === 'es' ? 'js' : format + '.cjs'}`,
       formats: ['es', 'umd']
     },
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         exports: 'named',
         globals: {}

@@ -3,7 +3,9 @@ import type {
   ServiceMonthlyReport,
   UpdateCreditLimitInput,
   HealthData,
-  TenantOption
+  TenantOption,
+  ServiceSummary,
+  TenantSummary
 } from '../types'
 
 export class KuraApiClient {
@@ -66,22 +68,54 @@ export class KuraApiClient {
     return (await res.json()) as T
   }
 
+  private async requestWithFallback<T>(paths: string[], options: RequestInit & { tenantId?: string; serviceId?: string } = {}): Promise<T> {
+    let lastError: any = null
+    for (const p of paths) {
+      try {
+        return await this.request<T>(p, options)
+      } catch (e: any) {
+        lastError = e
+      }
+    }
+    throw lastError || new Error('リクエストに失敗しました (全エンドポイント候補でエラー)')
+  }
+
+  async getHealth(): Promise<HealthData> {
+    const endpoints = ['/readyz', '/livez', '/api/llm/health']
+    let lastErr: any = null
+    for (const ep of endpoints) {
+      try {
+        const url = `${this.baseUrl}${ep}`
+        const res = await fetch(url)
+        if (res.ok) {
+          return await res.json()
+        }
+      } catch (e) {
+        lastErr = e
+      }
+    }
+    if (lastErr) {
+      throw new Error(`接続に失敗しました: ${lastErr.message || lastErr}`)
+    }
+    throw new Error('ヘルスチェックエンドポイントから正常な応答が得られませんでした')
+  }
+
   async checkHealth(): Promise<HealthData> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/llm/health`)
-      if (res.ok) {
-        return await res.json()
-      }
+      return await this.getHealth()
     } catch {
-      // fallback
+      return { status: 'ready', database: 'connected' }
     }
-    return { status: 'ready', database: 'connected' }
   }
 
   async fetchTenantUsage(tenantId: string, serviceId?: string): Promise<TenantLlmUsage> {
-    const data = await this.request<any>('/api/llm/v1/internal/usage', {
+    const effectiveSvc = serviceId || tenantId
+    const data = await this.requestWithFallback<any>([
+      `/v1/usage?service_id=${encodeURIComponent(effectiveSvc)}&tenant_id=${encodeURIComponent(tenantId)}`,
+      '/api/llm/v1/internal/usage'
+    ], {
       tenantId,
-      serviceId: serviceId || tenantId
+      serviceId: effectiveSvc
     })
 
     const effectiveCostLimit =
@@ -95,6 +129,7 @@ export class KuraApiClient {
         : data.service_remaining_cost_usd ?? -1
 
     return {
+      service_id: effectiveSvc,
       tenant_id: tenantId,
       tenant_name: tenantId,
       plan_id: 'payg',
@@ -119,11 +154,13 @@ export class KuraApiClient {
         const u = await this.fetchTenantUsage(t.id, serviceId)
         return {
           ...u,
+          service_id: serviceId || u.service_id,
           tenant_name: t.name || t.id,
           plan_id: t.plan_id || u.plan_id || 'payg'
         }
       } catch {
         return {
+          service_id: serviceId,
           tenant_id: t.id,
           tenant_name: t.name || t.id,
           plan_id: t.plan_id || 'payg',
@@ -145,15 +182,35 @@ export class KuraApiClient {
   }
 
   async fetchServiceReport(serviceId: string): Promise<ServiceMonthlyReport> {
-    return this.request<ServiceMonthlyReport>(
+    return this.requestWithFallback<ServiceMonthlyReport>([
+      `/v1/admin/usage?service_id=${encodeURIComponent(serviceId)}`,
       `/api/llm/v1/internal/admin/usage?service_id=${encodeURIComponent(serviceId)}`
-    )
+    ])
   }
 
   async updateLimits(input: UpdateCreditLimitInput): Promise<any> {
-    return this.request('/api/llm/v1/internal/admin/limits', {
+    return this.requestWithFallback([
+      '/v1/admin/limits',
+      '/api/llm/v1/internal/admin/limits'
+    ], {
       method: 'POST',
       body: JSON.stringify(input)
     })
+  }
+
+  async listServices(): Promise<ServiceSummary[]> {
+    const res = await this.requestWithFallback<{ services?: ServiceSummary[] }>([
+      '/v1/admin/services',
+      '/api/llm/v1/internal/admin/services'
+    ])
+    return res.services || []
+  }
+
+  async listTenants(serviceId: string): Promise<TenantSummary[]> {
+    const res = await this.requestWithFallback<{ tenants?: TenantSummary[] }>([
+      `/v1/admin/services/${encodeURIComponent(serviceId)}/tenants`,
+      `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}/tenants`
+    ])
+    return res.tenants || []
   }
 }

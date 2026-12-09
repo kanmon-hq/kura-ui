@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ja" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kura Console — Local Development</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+            }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans selection:bg-indigo-500 selection:text-white">
+  <div class="max-w-7xl mx-auto px-4 py-8">
+    <header class="mb-8 border-b border-slate-800 pb-6 flex items-center justify-between">
+      <div>
+        <div class="flex items-center space-x-3">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center font-bold text-white text-xl shadow-lg shadow-indigo-500/20">
+            KR
+          </div>
+          <div>
+            <h1 class="text-2xl font-bold tracking-tight text-white">Kura LLM Gateway Console</h1>
+            <p class="text-sm text-slate-400">Multi-Tenant Token Broker & Routing Local Development Environment</p>
+          </div>
+        </div>
+      </div>
+      <div class="flex items-center space-x-3 text-xs">
+        <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium">
+          <span class="w-2 h-2 rounded-full bg-indigo-400 animate-pulse"></span>
+          Backend: http://localhost:8080
+        </span>
+      </div>
+    </header>
+
+    <main>
+      <!-- Kura Custom Element UI -->
+      <kura-console
+        id="kura-console-app"
+        title="Kura LLM Gateway 運用コンソール"
+      ></kura-console>
+    </main>
+  </div>
+
+  <script type="module" src="/src/index.ts"></script>
+  <script type="module">
+    const consoleEl = document.getElementById('kura-console-app');
+    if (consoleEl) {
+      const adminToken = import.meta.env.VITE_KURA_ADMIN_TOKEN || 'sk-admin-master-key';
+      const serviceId = import.meta.env.VITE_KURA_SERVICE_ID || 'itcp-service';
+      const apiBase = import.meta.env.VITE_KURA_API_BASE_URL || '';
+      if (adminToken) consoleEl.setAttribute('admin-key', adminToken);
+      if (serviceId) consoleEl.setAttribute('service-id', serviceId);
+      if (apiBase) consoleEl.setAttribute('api-base-url', apiBase);
+    }
+  </script>
+</body>
+</html>
