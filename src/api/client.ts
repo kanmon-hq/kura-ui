@@ -3,7 +3,9 @@ import type {
   ServiceMonthlyReport,
   UpdateCreditLimitInput,
   HealthData,
-  TenantOption
+  TenantOption,
+  ServiceSummary,
+  TenantSummary
 } from '../types'
 
 export class KuraApiClient {
@@ -194,5 +196,21 @@ export class KuraApiClient {
       method: 'POST',
       body: JSON.stringify(input)
     })
+  }
+
+  async listServices(): Promise<ServiceSummary[]> {
+    const res = await this.requestWithFallback<{ services?: ServiceSummary[] }>([
+      '/v1/admin/services',
+      '/api/llm/v1/internal/admin/services'
+    ])
+    return res.services || []
+  }
+
+  async listTenants(serviceId: string): Promise<TenantSummary[]> {
+    const res = await this.requestWithFallback<{ tenants?: TenantSummary[] }>([
+      `/v1/admin/services/${encodeURIComponent(serviceId)}/tenants`,
+      `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}/tenants`
+    ])
+    return res.tenants || []
   }
 }

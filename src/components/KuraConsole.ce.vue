@@ -23,7 +23,7 @@ import {
   Server,
   Plus,
   Trash2
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import { KuraApiClient } from '../api/client'
 import {
   getDefaultApiBaseUrl,
@@ -473,33 +473,43 @@ function showAlert(msg: string, type: 'success' | 'error' = 'success') {
   }
 }
 
-// データ読み込み (全登録サービス並列取得: サービス親枠 + テナント個別)
+// データ読み込み (サーバーから全サービス一覧 & 全テナント一覧を動的取得して完全同期)
 async function fetchAllData() {
   isLoading.value = true
   try {
     healthStatus.value = await client.checkHealth()
-    let tenants = parsedTenants.value
-    if (tenants.length === 0) {
-      tenants = [
-        { id: 'tenant-corp-a', name: '企業 A' },
-        { id: 'tenant-corp-b', name: '企業 B' }
-      ]
+
+    // 1. サーバーから登録済み全サービス一覧を取得
+    const serverServices = await client.listServices().catch(() => [])
+    if (serverServices && serverServices.length > 0) {
+      const serverSvcIds = serverServices.map((s) => s.service_id)
+      for (const id of serverSvcIds) {
+        if (!currentServicesList.value.includes(id)) {
+          currentServicesList.value.push(id)
+        }
+      }
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
+      }
     }
 
     const allResults: TenantLlmUsage[] = []
     const reports: Record<string, ServiceMonthlyReport> = {}
 
+    // 2. 各サービスについて親枠レポートと配下テナント一覧を動的取得
     await Promise.all(
       currentServicesList.value.map(async (svc) => {
         try {
-          const [rep, list] = await Promise.all([
+          const [rep, registeredTenants] = await Promise.all([
             client.fetchServiceReport(svc).catch(() => null),
-            client.fetchAllTenantsUsage(tenants, svc)
+            client.listTenants(svc).catch(() => [])
           ])
+
           if (rep) {
             reports[svc] = rep
           }
-          // サービス全体親枠レコード (rep未取得時もフォールバック生成)
+
+          // サービス全体親枠レコード
           const costLimit = rep?.cost_limit || 0
           const totalCost = rep?.total_cost_usd || 0
           const isExceeded = costLimit > 0 && totalCost >= costLimit
@@ -521,7 +531,31 @@ async function fetchAllData() {
             is_service_level: true,
             models: rep?.models
           })
-          allResults.push(...list)
+
+          // テナント一覧の統合: サーバー登録テナント + レポート内の実績テナント + props
+          const tenantMap = new Map<string, string>()
+          for (const t of registeredTenants) {
+            tenantMap.set(t.tenant_id, t.tenant_id)
+          }
+          if (rep?.tenants) {
+            for (const tId of Object.keys(rep.tenants)) {
+              if (tId) tenantMap.set(tId, tId)
+            }
+          }
+          for (const p of parsedTenants.value) {
+            if (p.id) tenantMap.set(p.id, p.name || p.id)
+          }
+
+          // テナント個別実績を取得
+          const tenantOptions: TenantOption[] = Array.from(tenantMap.entries()).map(([id, name]) => ({
+            id,
+            name
+          }))
+
+          if (tenantOptions.length > 0) {
+            const list = await client.fetchAllTenantsUsage(tenantOptions, svc)
+            allResults.push(...list)
+          }
         } catch (e) {
           console.error(`Fetch data for service ${svc} failed:`, e)
         }
@@ -548,7 +582,7 @@ onMounted(() => {
     <!-- ページヘッダー -->
     <div v-if="!embedded" class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
       <div class="flex items-center gap-3">
-        <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shadow-inner">
+        <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 inset-shadow-sm">
           <Cpu class="w-6 h-6" />
         </div>
         <div>
@@ -1280,7 +1314,7 @@ onMounted(() => {
                 v-model="settingsForm.apiBaseUrl"
                 type="text"
                 placeholder="例: http://localhost:8080 または /api/kura"
-                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
               />
             </div>
             <p class="text-[11px] text-slate-400 mt-1">
@@ -1300,7 +1334,7 @@ onMounted(() => {
                 v-model="settingsForm.adminKey"
                 type="password"
                 placeholder="X-Admin-API-Key (ADMIN_API_KEY)"
-                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
               />
             </div>
             <p class="text-[11px] text-slate-400 mt-1">

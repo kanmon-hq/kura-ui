@@ -32,6 +32,7 @@ export interface ServiceMonthlyReport {
   cost_limit: number
   billing_type: string
   models?: Record<string, any>
+  tenants?: Record<string, any>
 }
 
 export interface HealthData {
@@ -44,4 +45,19 @@ export interface UpdateCreditLimitInput {
   tenant_id?: string
   cost_limit: number
   billing_type: string
+}
+
+export interface ServiceSummary {
+  service_id: string
+  billing_type: string
+  cost_limit: number
+  updated_at?: string
+}
+
+export interface TenantSummary {
+  service_id: string
+  tenant_id: string
+  billing_type: string
+  cost_limit: number
+  updated_at?: string
 }
