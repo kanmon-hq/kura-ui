@@ -4,9 +4,17 @@ import { KuraApiClient } from './api/client'
 import type {
   TenantLlmUsage,
   ServiceMonthlyReport,
+  ServiceReportModel,
+  ModelUsage,
   HealthData,
   TenantOption,
-  UpdateCreditLimitInput
+  UpdateCreditLimitInput,
+  ServiceSummary,
+  TenantSummary,
+  AdminNotification,
+  AdminJobName,
+  AdminJobResult,
+  DeleteResult
 } from './types'
 
 // Custom Element の定義
@@ -63,9 +71,17 @@ export {
 export type {
   TenantLlmUsage,
   ServiceMonthlyReport,
+  ServiceReportModel,
+  ModelUsage,
   HealthData,
   TenantOption,
-  UpdateCreditLimitInput
+  UpdateCreditLimitInput,
+  ServiceSummary,
+  TenantSummary,
+  AdminNotification,
+  AdminJobName,
+  AdminJobResult,
+  DeleteResult
 }
 
 export default registerKuraUI

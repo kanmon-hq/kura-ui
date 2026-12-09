@@ -22,7 +22,9 @@ import {
   Sparkles,
   Server,
   Plus,
-  Trash2
+  Trash2,
+  Bell,
+  Play
 } from '@lucide/vue'
 import { KuraApiClient } from '../api/client'
 import {
@@ -35,7 +37,11 @@ import type {
   TenantLlmUsage,
   ServiceMonthlyReport,
   HealthData,
-  TenantOption
+  TenantOption,
+  TenantSummary,
+  AdminNotification,
+  AdminJobName,
+  ModelUsage
 } from '../types'
 
 const props = withDefaults(
@@ -262,8 +268,144 @@ const isLoading = ref(false)
 const alertMessage = ref('')
 const alertType = ref<'success' | 'error'>('success')
 
-const activeTab = ref<'usage' | 'system'>('usage')
+const activeTab = ref<'usage' | 'operations' | 'system'>('usage')
 const serviceReportsMap = ref<Record<string, ServiceMonthlyReport>>({})
+
+// 課金タイプ正規化・表示ヘルパー
+function normalizeBillingType(type?: string): 'capped' | 'pay_as_you_go' {
+  return type === 'capped' ? 'capped' : 'pay_as_you_go'
+}
+
+function formatBillingTypeLabel(type?: string): string {
+  return type === 'capped' ? 'Capped' : 'Pay As You Go'
+}
+
+// モデル別消費内訳の正規化・ソートヘルパー
+interface NormalizedModelBreakdownItem {
+  name: string
+  tokens: number
+  costUsd: number
+  promptTokens?: number
+  completionTokens?: number
+}
+
+function getModelBreakdown(models?: Record<string, ModelUsage>): NormalizedModelBreakdownItem[] {
+  if (!models) return []
+  return Object.entries(models)
+    .map(([name, val]) => ({
+      name,
+      tokens: val?.tokens ?? val?.total_tokens ?? 0,
+      costUsd: val?.cost_usd ?? val?.cost ?? 0,
+      promptTokens: val?.prompt_tokens,
+      completionTokens: val?.completion_tokens
+    }))
+    .filter((item) => item.tokens > 0 || item.costUsd > 0)
+    .sort((a, b) => (b.costUsd !== a.costUsd ? b.costUsd - a.costUsd : b.tokens - a.tokens))
+}
+
+function formatDateTime(iso?: string): string {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('ja-JP')
+}
+
+// 物理削除確認モーダル状態管理
+const showDeleteModal = ref(false)
+const deleteTarget = ref<TenantLlmUsage | null>(null)
+const isDeleting = ref(false)
+
+function openDeleteModal(item: TenantLlmUsage) {
+  deleteTarget.value = item
+  showDeleteModal.value = true
+}
+
+async function confirmDelete() {
+  const target = deleteTarget.value
+  if (!target) return
+
+  const svc = target.service_id || ''
+  if (!svc) {
+    showAlert('削除対象のサービスIDが不明です。', 'error')
+    return
+  }
+
+  isDeleting.value = true
+  try {
+    if (target.is_service_level) {
+      await client.deleteService(svc)
+      currentServicesList.value = currentServicesList.value.filter((s) => s !== svc)
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
+      }
+      if (serviceFilter.value === svc) {
+        serviceFilter.value = 'all'
+      }
+      showAlert(`サービス「${svc}」および配下テナントの全データを物理削除しました。`, 'success')
+    } else {
+      await client.deleteTenant(svc, target.tenant_id)
+      showAlert(`テナント「${target.tenant_id}」（サービス: ${svc}）の全データを物理削除しました。`, 'success')
+    }
+    showDeleteModal.value = false
+    deleteTarget.value = null
+    if (expandedRowKey.value === getRowKey(target)) {
+      expandedRowKey.value = null
+    }
+    await fetchAllData()
+  } catch (err: any) {
+    showAlert(`削除に失敗しました: ${err.message}`, 'error')
+  } finally {
+    isDeleting.value = false
+  }
+}
+
+// アプリ内通知 & バッチジョブ手動実行状態管理
+const notifications = ref<AdminNotification[]>([])
+const notificationLimit = ref(20)
+const isLoadingNotifications = ref(false)
+const runningJob = ref<AdminJobName | null>(null)
+
+const alertNotificationsCount = computed(() =>
+  notifications.value.filter((n) => n.is_alert || n.type === 'alert').length
+)
+
+async function fetchNotifications() {
+  isLoadingNotifications.value = true
+  try {
+    notifications.value = await client.listNotifications(notificationLimit.value)
+  } catch (err: any) {
+    showAlert(`通知一覧の取得に失敗しました: ${err.message}`, 'error')
+  } finally {
+    isLoadingNotifications.value = false
+  }
+}
+
+const adminJobLabels: Record<AdminJobName, string> = {
+  reconcile: 'カウンタ即時補正',
+  quota_alerts: '予算アラート判定',
+  monthly_report: '月次レポート生成'
+}
+
+async function triggerAdminJob(jobName: AdminJobName) {
+  if (runningJob.value) return
+  runningJob.value = jobName
+  try {
+    const res = jobName === 'reconcile'
+      ? await client.reconcileCounters()
+      : await client.runAdminJob(jobName)
+    showAlert(`${adminJobLabels[jobName]}が完了しました: ${res.message || res.status}`, 'success')
+    await Promise.all([
+      client.listNotifications(notificationLimit.value).then((list) => {
+        notifications.value = list
+      }).catch(() => {}),
+      fetchAllData()
+    ])
+  } catch (err: any) {
+    showAlert(`${adminJobLabels[jobName]}に失敗しました: ${err.message}`, 'error')
+  } finally {
+    runningJob.value = null
+  }
+}
 
 // フィルタ & ページネーション状態
 const serviceFilter = ref<string>('all')
@@ -304,7 +446,7 @@ function openQuotaModal(item?: TenantLlmUsage) {
         service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
         tenant_id: '',
         cost_limit: item.service_cost_limit_usd || 0,
-        billing_type: item.billing_type || 'capped'
+        billing_type: normalizeBillingType(item.billing_type)
       }
     } else {
       quotaModalMode.value = 'edit_tenant'
@@ -312,7 +454,7 @@ function openQuotaModal(item?: TenantLlmUsage) {
         service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
         tenant_id: item.tenant_id,
         cost_limit: item.service_cost_limit_usd || 0,
-        billing_type: item.billing_type || 'capped'
+        billing_type: normalizeBillingType(item.billing_type)
       }
     }
   } else {
@@ -479,8 +621,12 @@ async function fetchAllData() {
   try {
     healthStatus.value = await client.checkHealth()
 
-    // 1. サーバーから登録済み全サービス一覧を取得
-    const serverServices = await client.listServices().catch(() => [])
+    // 1. サーバーから登録済み全サービス一覧とアプリ内通知を並列取得
+    const [serverServices, serverNotifications] = await Promise.all([
+      client.listServices().catch(() => []),
+      client.listNotifications(notificationLimit.value).catch(() => [])
+    ])
+    notifications.value = serverNotifications
     if (serverServices && serverServices.length > 0) {
       const serverSvcIds = serverServices.map((s) => s.service_id)
       for (const id of serverSvcIds) {
@@ -534,8 +680,10 @@ async function fetchAllData() {
 
           // テナント一覧の統合: サーバー登録テナント + レポート内の実績テナント + props
           const tenantMap = new Map<string, string>()
+          const registeredTenantMap = new Map<string, TenantSummary>()
           for (const t of registeredTenants) {
             tenantMap.set(t.tenant_id, t.tenant_id)
+            registeredTenantMap.set(t.tenant_id, t)
           }
           if (rep?.tenants) {
             for (const tId of Object.keys(rep.tenants)) {
@@ -546,7 +694,7 @@ async function fetchAllData() {
             if (p.id) tenantMap.set(p.id, p.name || p.id)
           }
 
-          // テナント個別実績を取得
+          // テナント個別実績を取得し、登録済みテナント設定と月次レポート実績をマージ
           const tenantOptions: TenantOption[] = Array.from(tenantMap.entries()).map(([id, name]) => ({
             id,
             name
@@ -554,7 +702,29 @@ async function fetchAllData() {
 
           if (tenantOptions.length > 0) {
             const list = await client.fetchAllTenantsUsage(tenantOptions, svc)
-            allResults.push(...list)
+            const merged = list.map((row) => {
+              const reg = registeredTenantMap.get(row.tenant_id)
+              const repTenant = rep?.tenants?.[row.tenant_id]
+              const costLimit = reg ? reg.cost_limit : row.service_cost_limit_usd
+              const billingType = reg?.billing_type || row.billing_type
+              const totalCost = row.service_total_cost_usd > 0
+                ? row.service_total_cost_usd
+                : (repTenant?.total_cost_usd || 0)
+              const totalTokens = row.total_tokens > 0
+                ? row.total_tokens
+                : (repTenant?.total_tokens || 0)
+              const remaining = costLimit > 0 ? Math.max(0, costLimit - totalCost) : -1
+              return {
+                ...row,
+                billing_type: billingType,
+                service_cost_limit_usd: costLimit,
+                service_total_cost_usd: totalCost,
+                service_remaining_cost_usd: remaining,
+                tenant_remaining_cost_usd: remaining,
+                total_tokens: totalTokens
+              }
+            })
+            allResults.push(...merged)
           }
         } catch (e) {
           console.error(`Fetch data for service ${svc} failed:`, e)
@@ -648,7 +818,7 @@ onMounted(() => {
           </div>
         </div>
         <div class="mt-3 flex items-baseline gap-2">
-          <span class="text-2xl sm:text-3xl font-black text-white">{{ tenantUsages.length }}</span>
+          <span class="text-2xl sm:text-3xl font-black text-white">{{ activeTenantsCount }}</span>
           <span class="text-xs text-slate-500 font-medium">テナント</span>
         </div>
         <p class="mt-1 text-[11px] text-slate-400">対象サービス: {{ currentServicesList.length }} 件</p>
@@ -708,6 +878,21 @@ onMounted(() => {
       >
         <Users class="w-4 h-4" />
         <span>クォータ &amp; 消費一覧</span>
+      </button>
+
+      <button
+        @click="activeTab = 'operations'"
+        class="pb-3 px-4 text-xs sm:text-sm font-bold border-b-2 flex items-center gap-2 transition-colors cursor-pointer"
+        :class="activeTab === 'operations' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-400 hover:text-slate-200'"
+      >
+        <Bell class="w-4 h-4" />
+        <span>通知 &amp; バッチ運用</span>
+        <span
+          v-if="alertNotificationsCount > 0"
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40"
+        >
+          {{ alertNotificationsCount }}
+        </span>
       </button>
 
       <button
@@ -866,7 +1051,7 @@ onMounted(() => {
                           ? 'bg-amber-950/60 text-amber-300 border-amber-800/80'
                           : 'bg-cyan-950/60 text-cyan-300 border-cyan-800/80'"
                       >
-                        {{ t.billing_type || 'payg' }}
+                        {{ formatBillingTypeLabel(t.billing_type) }}
                       </span>
                     </td>
 
@@ -904,12 +1089,22 @@ onMounted(() => {
 
                     <!-- 操作 -->
                     <td class="py-3 px-4 text-right">
-                      <button
-                        @click.stop="openQuotaModal(t)"
-                        class="px-2.5 py-1 bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border border-slate-700/80"
-                      >
-                        設定変更
-                      </button>
+                      <div class="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          @click.stop="openQuotaModal(t)"
+                          class="px-2.5 py-1 bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border border-slate-700/80"
+                        >
+                          設定変更
+                        </button>
+                        <button
+                          @click.stop="openDeleteModal(t)"
+                          class="px-2 py-1 bg-slate-900 hover:bg-rose-600 hover:text-white hover:border-rose-500 text-rose-400 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border border-rose-900/60 inline-flex items-center gap-1"
+                          :title="t.is_service_level ? 'サービス全体のデータを物理削除' : 'テナント個別データを物理削除'"
+                        >
+                          <Trash2 class="w-3 h-3" />
+                          <span>削除</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
 
@@ -987,6 +1182,38 @@ onMounted(() => {
                           </div>
                         </div>
                       </div>
+
+                      <!-- モデル別利用内訳 -->
+                      <div class="mt-4 bg-slate-900/80 p-3.5 rounded-xl border border-slate-800/80 space-y-2.5">
+                        <div class="flex items-center justify-between text-[11px]">
+                          <span class="text-slate-300 font-semibold">モデル別消費内訳 (Chat / Messages / Embeddings)</span>
+                          <span class="text-slate-500 font-mono">{{ getModelBreakdown(t.models).length }} モデル</span>
+                        </div>
+                        <div v-if="getModelBreakdown(t.models).length > 0" class="space-y-2">
+                          <div
+                            v-for="m in getModelBreakdown(t.models)"
+                            :key="m.name"
+                            class="space-y-1"
+                          >
+                            <div class="flex items-center justify-between text-[11px] gap-3">
+                              <span class="font-mono text-indigo-300 truncate">{{ m.name }}</span>
+                              <div class="flex items-center gap-3 shrink-0 font-mono">
+                                <span class="text-slate-300">{{ m.tokens.toLocaleString() }} tokens</span>
+                                <span class="text-emerald-400 font-bold">${{ m.costUsd.toFixed(4) }}</span>
+                              </div>
+                            </div>
+                            <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                              <div
+                                class="bg-indigo-500 h-full"
+                                :style="{ width: `${t.total_tokens > 0 ? Math.min(100, (m.tokens / t.total_tokens) * 100) : 100}%` }"
+                              ></div>
+                            </div>
+                          </div>
+                        </div>
+                        <p v-else class="text-[11px] text-slate-500">
+                          モデル別の詳細内訳はまだ記録されていません。
+                        </p>
+                      </div>
                     </td>
                   </tr>
                 </template>
@@ -1053,36 +1280,183 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- ─── タブ 2: システム仕様 & ルーティング ────────────────────────── -->
+    <!-- ─── タブ 2: 通知 & バッチ運用 ────────────────────────────────────── -->
+    <div v-if="activeTab === 'operations'" class="space-y-6">
+      <!-- バッチジョブ手動実行パネル -->
+      <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-bold text-white flex items-center gap-2">
+              <Zap class="w-4 h-4 text-indigo-400" />
+              <span>管理バッチジョブ手動実行</span>
+            </h2>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              カウンタ補正・予算アラート判定・月次レポート生成を即時トリガーします（Admin API Key 必須）。
+            </p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-bold text-white">カウンタ即時補正</h3>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-cyan-300 border border-slate-800">POST /jobs/reconcile</span>
+              </div>
+              <p class="text-[11px] text-slate-400 leading-relaxed">
+                集計ストアの実績からコスト管理ストア（Valkey 等）のカウンタを再計算して整合性を補正します。
+              </p>
+            </div>
+            <button
+              @click="triggerAdminJob('reconcile')"
+              :disabled="runningJob !== null"
+              class="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+            >
+              <RefreshCw v-if="runningJob === 'reconcile'" class="w-3.5 h-3.5 animate-spin" />
+              <Play v-else class="w-3.5 h-3.5" />
+              <span>{{ runningJob === 'reconcile' ? '実行中...' : '補正を実行' }}</span>
+            </button>
+          </div>
+
+          <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-bold text-white">予算アラート判定</h3>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-amber-300 border border-slate-800">quota_alerts</span>
+              </div>
+              <p class="text-[11px] text-slate-400 leading-relaxed">
+                全サービス・テナントの予算消化率をチェックし、閾値超過時にアプリ内通知を生成します。
+              </p>
+            </div>
+            <button
+              @click="triggerAdminJob('quota_alerts')"
+              :disabled="runningJob !== null"
+              class="w-full py-2 px-3 bg-slate-800 hover:bg-amber-600 hover:text-white disabled:opacity-50 text-amber-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-amber-800/60 transition-all"
+            >
+              <RefreshCw v-if="runningJob === 'quota_alerts'" class="w-3.5 h-3.5 animate-spin" />
+              <Play v-else class="w-3.5 h-3.5" />
+              <span>{{ runningJob === 'quota_alerts' ? '実行中...' : 'アラート判定を実行' }}</span>
+            </button>
+          </div>
+
+          <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-bold text-white">月次レポート生成</h3>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-emerald-300 border border-slate-800">monthly_report</span>
+              </div>
+              <p class="text-[11px] text-slate-400 leading-relaxed">
+                月次利用実績レポートを集計し、通知履歴へサマリを記録します。
+              </p>
+            </div>
+            <button
+              @click="triggerAdminJob('monthly_report')"
+              :disabled="runningJob !== null"
+              class="w-full py-2 px-3 bg-slate-800 hover:bg-emerald-600 hover:text-white disabled:opacity-50 text-emerald-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-800/60 transition-all"
+            >
+              <RefreshCw v-if="runningJob === 'monthly_report'" class="w-3.5 h-3.5 animate-spin" />
+              <Play v-else class="w-3.5 h-3.5" />
+              <span>{{ runningJob === 'monthly_report' ? '実行中...' : 'レポート生成を実行' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- アプリ内通知一覧パネル -->
+      <div class="bg-slate-900/60 rounded-2xl border border-slate-800 shadow-xl overflow-hidden">
+        <div class="p-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <Bell class="w-4 h-4 text-indigo-400" />
+            <h2 class="text-sm font-bold text-white">アプリ内通知一覧</h2>
+            <span class="text-xs text-slate-400 font-mono">({{ notifications.length }} 件)</span>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="text-slate-400">取得上限:</span>
+            <select
+              v-model.number="notificationLimit"
+              @change="fetchNotifications()"
+              class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none cursor-pointer"
+            >
+              <option :value="20">20 件</option>
+              <option :value="50">50 件</option>
+              <option :value="100">100 件</option>
+            </select>
+            <button
+              @click="fetchNotifications()"
+              :disabled="isLoadingNotifications"
+              class="px-3 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer border border-slate-700"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isLoadingNotifications }" />
+              <span>更新</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="notifications.length > 0" class="divide-y divide-slate-800/70">
+          <div
+            v-for="ntf in notifications"
+            :key="ntf.id"
+            class="p-4 hover:bg-slate-800/20 transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+          >
+            <div class="space-y-1 flex-1 min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span
+                  class="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase font-bold border"
+                  :class="(ntf.is_alert || ntf.type === 'alert')
+                    ? 'bg-rose-950/80 text-rose-300 border-rose-800'
+                    : ntf.type === 'report'
+                      ? 'bg-indigo-950/80 text-indigo-300 border-indigo-800'
+                      : 'bg-slate-950 text-slate-300 border-slate-700'"
+                >
+                  {{ ntf.type || (ntf.is_alert ? 'alert' : 'info') }}
+                </span>
+                <span class="text-xs font-bold text-white">{{ ntf.title }}</span>
+              </div>
+              <p class="text-xs text-slate-300 whitespace-pre-wrap break-words leading-relaxed">
+                {{ ntf.message }}
+              </p>
+            </div>
+            <span class="text-[11px] font-mono text-slate-500 shrink-0">
+              {{ formatDateTime(ntf.created_at) }}
+            </span>
+          </div>
+        </div>
+        <div v-else class="py-10 text-center text-xs text-slate-500">
+          保存されている通知はありません。
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── タブ 3: システム仕様 & ルーティング ────────────────────────── -->
     <div v-if="activeTab === 'system'" class="space-y-6">
       <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-3">
           <div class="flex items-center gap-2 text-indigo-400">
             <Layers class="w-5 h-5" />
-            <h3 class="font-bold text-white text-sm">Kura LLM プロキシ</h3>
+            <h3 class="font-bold text-white text-sm">マルチプロトコル LLM プロキシ</h3>
           </div>
           <p class="text-xs text-slate-400 leading-relaxed">
-            OpenAI, Anthropic, Bedrock などの LLM プロバイダー宛のリクエストを仲介し、テナント別のリアルタイムトークン計測と自動コスト換算を実施します。
+            OpenAI 互換（<code class="text-indigo-300">/v1/chat/completions</code>, <code class="text-indigo-300">/v1/embeddings</code>）、Anthropic Messages（<code class="text-indigo-300">/v1/messages</code>）、Realtime WebSocket に対応し、テナント別のリアルタイムトークン計測とコスト換算を行います。
           </p>
         </div>
 
         <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-3">
           <div class="flex items-center gap-2 text-cyan-400">
             <Zap class="w-5 h-5" />
-            <h3 class="font-bold text-white text-sm">2階層クレジット制御</h3>
+            <h3 class="font-bold text-white text-sm">2階層クレジット制御 &amp; アトミック集計</h3>
           </div>
           <p class="text-xs text-slate-400 leading-relaxed">
-            サービス全体の総クレジット上限（親枠）と、テナントごとの個別上限（子枠）の2段階でクォータを厳密に制限し、予算超過を完全に防止します。
+            サービス全体の総上限（親枠）とテナント個別上限（子枠）の 2 段階でクォータを制御。DynamoDB / Cosmos DB / Firestore / SQLite / Valkey の各バックエンドで高並列安全なアトミック集計を実施します。
           </p>
         </div>
 
         <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-3">
           <div class="flex items-center gap-2 text-emerald-400">
             <Server class="w-5 h-5" />
-            <h3 class="font-bold text-white text-sm">ストリーミング完全対応</h3>
+            <h3 class="font-bold text-white text-sm">ストリーミング &amp; ライフサイクル運用</h3>
           </div>
           <p class="text-xs text-slate-400 leading-relaxed">
-            SSE / Server-Sent Events ストリーミングレスポンスでもチャンクをパースして正確にトークン数を取得・記録します。
+            SSE ストリーミングのチャンク単位トークン計測に加え、解約時のテナント・サービス物理削除 API、カウンタ即時補正バッチ、アプリ内通知による運用自動化を備えています。
           </p>
         </div>
       </div>
@@ -1387,6 +1761,68 @@ onMounted(() => {
               保存して接続
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ─── モーダル: 物理削除確認 (サービス全体 / テナント個別) ──────────────── -->
+    <div v-if="showDeleteModal && deleteTarget" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-slate-900 border border-rose-900/80 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div class="flex items-center gap-2.5">
+            <div class="p-2 rounded-xl bg-rose-500/10 text-rose-400 border border-rose-500/30">
+              <Trash2 class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-white">
+                {{ deleteTarget.is_service_level ? 'サービス全データの物理削除' : 'テナントデータの物理削除' }}
+              </h3>
+              <p class="text-[11px] text-rose-300">
+                この操作は取り消せません
+              </p>
+            </div>
+          </div>
+          <button @click="showDeleteModal = false" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
+        </div>
+
+        <div class="space-y-3 text-xs">
+          <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-slate-400">対象サービス:</span>
+              <span class="font-mono font-bold text-indigo-300">{{ deleteTarget.service_id }}</span>
+            </div>
+            <div v-if="!deleteTarget.is_service_level" class="flex items-center justify-between">
+              <span class="text-slate-400">対象テナント:</span>
+              <span class="font-mono font-bold text-cyan-300">{{ deleteTarget.tenant_id }}</span>
+            </div>
+          </div>
+
+          <p class="text-[11px] text-rose-200/90 leading-relaxed bg-rose-950/40 border border-rose-900/60 rounded-xl p-3">
+            {{
+              deleteTarget.is_service_level
+                ? 'サービス親枠設定、カタログ、配下の全テナント設定および全利用実績・カウンターを完全に物理削除します。'
+                : '該当テナントの個別設定、カタログ、月次利用実績・カウンターを完全に物理削除します。'
+            }}
+          </p>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
+          <button
+            @click="showDeleteModal = false"
+            :disabled="isDeleting"
+            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
+          >
+            キャンセル
+          </button>
+          <button
+            @click="confirmDelete"
+            :disabled="isDeleting"
+            class="px-4 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg shadow-rose-600/30 transition-all"
+          >
+            <RefreshCw v-if="isDeleting" class="w-3.5 h-3.5 animate-spin" />
+            <Trash2 v-else class="w-3.5 h-3.5" />
+            <span>{{ isDeleting ? '削除中...' : '完全に削除する' }}</span>
+          </button>
         </div>
       </div>
     </div>

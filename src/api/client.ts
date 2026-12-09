@@ -5,7 +5,11 @@ import type {
   HealthData,
   TenantOption,
   ServiceSummary,
-  TenantSummary
+  TenantSummary,
+  AdminNotification,
+  AdminJobName,
+  AdminJobResult,
+  DeleteResult
 } from '../types'
 
 export class KuraApiClient {
@@ -118,31 +122,32 @@ export class KuraApiClient {
       serviceId: effectiveSvc
     })
 
-    const effectiveCostLimit =
-      data.tenant_cost_limit_usd && data.tenant_cost_limit_usd > 0
-        ? data.tenant_cost_limit_usd
-        : data.service_cost_limit_usd || 0
-
-    const effectiveRemaining =
-      data.tenant_remaining_cost_usd !== undefined && data.tenant_remaining_cost_usd >= 0
+    const tenantCostLimit = data.tenant_cost_limit_usd ?? 0
+    const tenantTotalCost = data.tenant_total_cost_usd ?? 0
+    const tenantRemaining =
+      data.tenant_remaining_cost_usd !== undefined
         ? data.tenant_remaining_cost_usd
-        : data.service_remaining_cost_usd ?? -1
+        : tenantCostLimit > 0
+          ? Math.max(0, tenantCostLimit - tenantTotalCost)
+          : -1
+    const tenantBillingType = data.tenant_billing_type || (tenantCostLimit > 0 ? 'capped' : 'pay_as_you_go')
 
     return {
       service_id: effectiveSvc,
       tenant_id: tenantId,
       tenant_name: tenantId,
-      plan_id: 'payg',
+      plan_id: tenantBillingType,
       month: data.month || '',
-      billing_type: data.billing_type || 'payg',
-      service_cost_limit_usd: effectiveCostLimit,
-      service_total_cost_usd: data.service_total_cost_usd || 0,
-      service_remaining_cost_usd: effectiveRemaining,
-      tenant_remaining_cost_usd: data.tenant_remaining_cost_usd ?? -1,
+      billing_type: tenantBillingType,
+      service_cost_limit_usd: tenantCostLimit,
+      service_total_cost_usd: tenantTotalCost,
+      service_remaining_cost_usd: tenantRemaining,
+      tenant_remaining_cost_usd: tenantRemaining,
       total_tokens: data.total_tokens || 0,
       prompt_tokens: data.prompt_tokens || 0,
       completion_tokens: data.completion_tokens || 0,
-      is_quota_exceeded: Boolean(data.is_quota_exceeded)
+      is_quota_exceeded: Boolean(data.is_quota_exceeded),
+      models: data.models
     }
   }
 
@@ -156,16 +161,16 @@ export class KuraApiClient {
           ...u,
           service_id: serviceId || u.service_id,
           tenant_name: t.name || t.id,
-          plan_id: t.plan_id || u.plan_id || 'payg'
+          plan_id: t.plan_id || u.plan_id || 'pay_as_you_go'
         }
       } catch {
         return {
           service_id: serviceId,
           tenant_id: t.id,
           tenant_name: t.name || t.id,
-          plan_id: t.plan_id || 'payg',
+          plan_id: t.plan_id || 'pay_as_you_go',
           month: '',
-          billing_type: 'payg',
+          billing_type: 'pay_as_you_go',
           service_cost_limit_usd: 0,
           service_total_cost_usd: 0,
           service_remaining_cost_usd: -1,
@@ -212,5 +217,50 @@ export class KuraApiClient {
       `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}/tenants`
     ])
     return res.tenants || []
+  }
+
+  async deleteTenant(serviceId: string, tenantId: string): Promise<DeleteResult> {
+    return this.requestWithFallback<DeleteResult>([
+      `/v1/admin/services/${encodeURIComponent(serviceId)}/tenants/${encodeURIComponent(tenantId)}`,
+      `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}/tenants/${encodeURIComponent(tenantId)}`
+    ], {
+      method: 'DELETE'
+    })
+  }
+
+  async deleteService(serviceId: string): Promise<DeleteResult> {
+    return this.requestWithFallback<DeleteResult>([
+      `/v1/admin/services/${encodeURIComponent(serviceId)}`,
+      `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}`
+    ], {
+      method: 'DELETE'
+    })
+  }
+
+  async listNotifications(limit = 20): Promise<AdminNotification[]> {
+    const res = await this.requestWithFallback<{ notifications?: AdminNotification[] }>([
+      `/v1/admin/notifications?limit=${encodeURIComponent(String(limit))}`,
+      `/api/llm/v1/internal/admin/notifications?limit=${encodeURIComponent(String(limit))}`
+    ])
+    return res.notifications || []
+  }
+
+  async runAdminJob(jobName: AdminJobName): Promise<AdminJobResult> {
+    return this.requestWithFallback<AdminJobResult>([
+      '/v1/admin/jobs/run',
+      '/api/llm/v1/internal/admin/jobs/run'
+    ], {
+      method: 'POST',
+      body: JSON.stringify({ job_name: jobName })
+    })
+  }
+
+  async reconcileCounters(): Promise<AdminJobResult> {
+    return this.requestWithFallback<AdminJobResult>([
+      '/v1/admin/jobs/reconcile',
+      '/api/llm/v1/internal/admin/jobs/reconcile'
+    ], {
+      method: 'POST'
+    })
   }
 }
