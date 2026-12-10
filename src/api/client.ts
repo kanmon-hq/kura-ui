@@ -186,10 +186,13 @@ export class KuraApiClient {
     return Promise.all(promises)
   }
 
-  async fetchServiceReport(serviceId: string): Promise<ServiceMonthlyReport> {
+  async fetchServiceReport(serviceId: string, month?: string): Promise<ServiceMonthlyReport> {
+    const query = month
+      ? `service_id=${encodeURIComponent(serviceId)}&month=${encodeURIComponent(month)}`
+      : `service_id=${encodeURIComponent(serviceId)}`
     return this.requestWithFallback<ServiceMonthlyReport>([
-      `/v1/admin/usage?service_id=${encodeURIComponent(serviceId)}`,
-      `/api/llm/v1/internal/admin/usage?service_id=${encodeURIComponent(serviceId)}`
+      `/v1/admin/usage?${query}`,
+      `/api/llm/v1/internal/admin/usage?${query}`
     ])
   }
 

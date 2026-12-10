@@ -52,7 +52,7 @@ const props = withDefaults(
     services?: string[] | string
     tenantsJson?: string | TenantOption[]
     embedded?: boolean
-    title?: string
+    heading?: string
   }>(),
   {
     apiBaseUrl: '',
@@ -61,7 +61,7 @@ const props = withDefaults(
     services: () => ['itcp-service', 'crm-service', 'search-service'],
     tenantsJson: () => [],
     embedded: false,
-    title: 'LLM Gateway (Kura) 運用コンソール'
+    heading: 'LLM Gateway (Kura) 運用コンソール'
   }
 )
 
@@ -408,6 +408,24 @@ async function triggerAdminJob(jobName: AdminJobName) {
 }
 
 // フィルタ & ページネーション状態
+function getRecentMonthsJST(count = 12): string[] {
+  const now = new Date()
+  const jstMs = now.getTime() + 9 * 60 * 60 * 1000
+  const jstDate = new Date(jstMs)
+  const baseYear = jstDate.getUTCFullYear()
+  const baseMonth = jstDate.getUTCMonth() // 0-indexed
+  const months: string[] = []
+  for (let i = 0; i < count; i++) {
+    const d = new Date(Date.UTC(baseYear, baseMonth - i, 1))
+    const yyyy = d.getUTCFullYear()
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0')
+    months.push(`${yyyy}-${mm}`)
+  }
+  return months
+}
+
+const monthOptions = getRecentMonthsJST(12)
+const selectedMonth = ref<string>(monthOptions[0])
 const serviceFilter = ref<string>('all')
 const scopeFilter = ref<'all' | 'service' | 'tenant'>('all')
 const currentPage = ref(1)
@@ -647,7 +665,7 @@ async function fetchAllData() {
       currentServicesList.value.map(async (svc) => {
         try {
           const [rep, registeredTenants] = await Promise.all([
-            client.fetchServiceReport(svc).catch(() => null),
+            client.fetchServiceReport(svc, selectedMonth.value).catch(() => null),
             client.listTenants(svc).catch(() => [])
           ])
 
@@ -757,7 +775,7 @@ onMounted(() => {
         </div>
         <div>
           <div class="flex items-center gap-2">
-            <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">{{ title }}</h1>
+            <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">{{ heading }}</h1>
             <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800/60 flex items-center gap-1">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               <span>Kura Connected</span>
@@ -917,6 +935,8 @@ onMounted(() => {
             <span>サービス:</span>
           </div>
           <select
+            id="kura-service-filter"
+            name="serviceFilter"
             v-model="serviceFilter"
             class="bg-slate-950 border border-slate-700 hover:border-indigo-500 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-sm"
           >
@@ -925,6 +945,24 @@ onMounted(() => {
               {{ svc }}
             </option>
           </select>
+
+          <span class="hidden sm:inline text-slate-700">|</span>
+
+          <!-- 対象月フィルタ -->
+          <div class="flex items-center gap-1.5 text-xs">
+            <label for="kura-month-filter" class="text-slate-400 font-semibold text-[11px]">対象月:</label>
+            <select
+              id="kura-month-filter"
+              name="selectedMonth"
+              v-model="selectedMonth"
+              @change="fetchAllData()"
+              class="bg-slate-950 border border-slate-700 hover:border-indigo-500 rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-sm"
+            >
+              <option v-for="(m, idx) in monthOptions" :key="m" :value="m">
+                {{ idx === 0 ? `${m} (当月)` : m }}
+              </option>
+            </select>
+          </div>
 
           <span class="hidden sm:inline text-slate-700">|</span>
 
@@ -1237,6 +1275,8 @@ onMounted(() => {
             <div class="flex items-center gap-1.5">
               <span>表示件数:</span>
               <select
+                id="kura-page-size"
+                name="pageSize"
                 v-model.number="pageSize"
                 class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-0.5 text-xs text-slate-200 focus:outline-none cursor-pointer"
               >
@@ -1373,6 +1413,8 @@ onMounted(() => {
           <div class="flex items-center gap-2 text-xs">
             <span class="text-slate-400">取得上限:</span>
             <select
+              id="kura-notification-limit"
+              name="notificationLimit"
               v-model.number="notificationLimit"
               @change="fetchNotifications()"
               class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none cursor-pointer"
@@ -1539,6 +1581,8 @@ onMounted(() => {
             <!-- 新規作成 & 既存選択 -->
             <div v-else-if="!isCustomService">
               <select
+                id="kura-quota-service-select"
+                name="quotaServiceId"
                 v-model="quotaForm.service_id"
                 @change="() => {
                   if (quotaForm.service_id === '__new__') {
@@ -1558,6 +1602,8 @@ onMounted(() => {
             <!-- 新規作成 & 直接入力 -->
             <div v-else class="space-y-1">
               <input
+                id="kura-quota-service-input"
+                name="quotaCustomServiceId"
                 v-model="quotaForm.service_id"
                 type="text"
                 placeholder="例: notification-service, auth-service, order-api"
@@ -1604,6 +1650,8 @@ onMounted(() => {
             <!-- 4. 新規作成 - 個別枠選択時 -->
             <div v-else class="space-y-1">
               <input
+                id="kura-quota-tenant-input"
+                name="quotaTenantId"
                 v-model="quotaForm.tenant_id"
                 type="text"
                 placeholder="例: tenant-a, tenant-finance, tenant-marketing"
@@ -1619,6 +1667,8 @@ onMounted(() => {
           <div>
             <label class="block font-semibold text-slate-300 mb-1">月次コスト上限 (USD, 0 = 無制限)</label>
             <input
+              id="kura-quota-cost-limit"
+              name="quotaCostLimit"
               v-model.number="quotaForm.cost_limit"
               type="number"
               step="0.01"
@@ -1631,6 +1681,8 @@ onMounted(() => {
           <div>
             <label class="block font-semibold text-slate-300 mb-1">課金モード</label>
             <select
+              id="kura-quota-billing-type"
+              name="quotaBillingType"
               v-model="quotaForm.billing_type"
               class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer"
             >
@@ -1685,6 +1737,8 @@ onMounted(() => {
             </div>
             <div class="relative">
               <input
+                id="kura-settings-api-base-url"
+                name="settingsApiBaseUrl"
                 v-model="settingsForm.apiBaseUrl"
                 type="text"
                 placeholder="例: http://localhost:8080 または /api/kura"
@@ -1705,6 +1759,8 @@ onMounted(() => {
             </div>
             <div class="relative">
               <input
+                id="kura-settings-admin-key"
+                name="settingsAdminKey"
                 v-model="settingsForm.adminKey"
                 type="password"
                 placeholder="X-Admin-API-Key (ADMIN_API_KEY)"

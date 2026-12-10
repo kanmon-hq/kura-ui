@@ -1,6 +1,6 @@
 {
   "name": "@kanmon-hq/kura-ui",
-  "version": "0.0.2",
+  "version": "1.1.0",
   "description": "Web Components UI suite for Kura LLM Gateway & Token Broker",
   "type": "module",
   "main": "./dist/kura-ui.umd.cjs",
@@ -27,6 +27,7 @@
   ],
   "scripts": {
     "dev": "vite",
+    "test": "vitest run",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview"
   },
@@ -52,6 +53,7 @@
     "typescript": "~6.0.3",
     "vite": "^8.4.2",
     "vite-plugin-dts": "^5.1.2",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.4.1"
   }
 }
