@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CheckCircle2 } from '@lucide/vue'
+import { KanmonButton, KanmonModal } from '@kanmon-hq/kanmon-ui'
 
 interface QuotaForm {
   service_id: string
@@ -26,9 +27,9 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div v-if="props.open" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+  <KanmonModal :open="props.open" size="medium">
+    <template #header>
+      <div class="flex items-center justify-between">
         <div>
           <h3 class="text-base font-bold text-white">
             {{ props.mode === 'edit_service' ? '親枠（サービス全体）上限設定' : props.mode === 'edit_tenant' ? 'テナント個別枠 上限設定' : 'クォータ・上限設定の登録' }}
@@ -39,8 +40,9 @@ const emit = defineEmits<{
         </div>
         <button @click="emit('close')" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
       </div>
+    </template>
 
-      <div class="space-y-4 text-xs">
+    <div class="space-y-4 text-xs">
         <div v-if="props.mode === 'create'" class="space-y-1.5">
           <label class="block font-semibold text-slate-300">登録種別 (スコープ) <span class="text-rose-400">*</span></label>
           <div class="grid grid-cols-2 gap-2">
@@ -198,24 +200,27 @@ const emit = defineEmits<{
             <option value="pay_as_you_go">Pay As You Go (従量課金)</option>
           </select>
         </div>
-      </div>
+    </div>
 
-      <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
-        <button
+    <template #footer>
+      <div class="flex items-center justify-end gap-3">
+        <KanmonButton
           @click="emit('close')"
-          class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
+          variant="secondary"
+          size="small"
         >
           キャンセル
-        </button>
-        <button
+        </KanmonButton>
+        <KanmonButton
           @click="emit('save')"
           :disabled="props.isLoading"
-          class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/30"
+          variant="primary"
+          size="small"
         >
           <CheckCircle2 class="w-3.5 h-3.5" />
           <span>設定を保存</span>
-        </button>
+        </KanmonButton>
       </div>
-    </div>
-  </div>
+    </template>
+  </KanmonModal>
 </template>

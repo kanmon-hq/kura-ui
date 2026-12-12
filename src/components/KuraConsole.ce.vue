@@ -25,6 +25,7 @@ import {
   Trash2,
   Bell
 } from '@lucide/vue'
+import { KanmonStatCard } from '@kanmon-hq/kanmon-ui'
 import { KuraApiClient } from '../api/client'
 import KuraDeleteDialog from './KuraDeleteDialog.vue'
 import KuraOperationsTab from './KuraOperationsTab.vue'
@@ -802,63 +803,45 @@ onMounted(() => {
     <!-- 4大メトリクスカード -->
     <!-- 4大メトリクスカード (全サービス合算) -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-lg">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">連携サービス &amp; テナント</span>
-          <div class="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-            <Users class="w-4 h-4" />
-          </div>
-        </div>
-        <div class="mt-3 flex items-baseline gap-2">
-          <span class="text-2xl sm:text-3xl font-black text-white">{{ activeTenantsCount }}</span>
-          <span class="text-xs text-slate-500 font-medium">テナント</span>
-        </div>
-        <p class="mt-1 text-[11px] text-slate-400">対象サービス: {{ currentServicesList.length }} 件</p>
-      </div>
+      <KanmonStatCard
+        label="連携サービス &amp; テナント"
+        :value="activeTenantsCount"
+        unit="テナント"
+        :description="`対象サービス: ${currentServicesList.length} 件`"
+        accent="indigo"
+      >
+        <template #icon><Users class="w-4 h-4" /></template>
+      </KanmonStatCard>
 
-      <div class="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-lg">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">全社総消費トークン</span>
-          <div class="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-            <Zap class="w-4 h-4" />
-          </div>
-        </div>
-        <div class="mt-3 flex items-baseline gap-2">
-          <span class="text-2xl sm:text-3xl font-black text-cyan-400">{{ aggregateTotalTokens.toLocaleString() }}</span>
-          <span class="text-xs text-slate-500 font-medium">tokens</span>
-        </div>
-        <p class="mt-1 text-[11px] text-slate-400">Prompt &amp; Completion 累計</p>
-      </div>
+      <KanmonStatCard
+        label="全社総消費トークン"
+        :value="aggregateTotalTokens.toLocaleString()"
+        unit="tokens"
+        description="Prompt &amp; Completion 累計"
+        accent="cyan"
+      >
+        <template #icon><Zap class="w-4 h-4" /></template>
+      </KanmonStatCard>
 
-      <div class="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-lg">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">当月総推計コスト</span>
-          <div class="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            <DollarSign class="w-4 h-4" />
-          </div>
-        </div>
-        <div class="mt-3 flex items-baseline gap-2">
-          <span class="text-2xl sm:text-3xl font-black text-emerald-400">${{ aggregateTotalCostUSD.toFixed(4) }}</span>
-          <span class="text-xs text-slate-500 font-medium">USD</span>
-        </div>
-        <p class="mt-1 text-[11px] text-slate-400">
-          親枠合算上限: {{ totalServiceCostLimit > 0 ? `$${totalServiceCostLimit.toFixed(2)}` : '無制限' }}
-        </p>
-      </div>
+      <KanmonStatCard
+        label="当月総推計コスト"
+        :value="`$${aggregateTotalCostUSD.toFixed(4)}`"
+        unit="USD"
+        :description="`親枠合算上限: ${totalServiceCostLimit > 0 ? `$${totalServiceCostLimit.toFixed(2)}` : '無制限'}`"
+        accent="emerald"
+      >
+        <template #icon><DollarSign class="w-4 h-4" /></template>
+      </KanmonStatCard>
 
-      <div class="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 shadow-lg">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">クォータ超過件数</span>
-          <div class="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
-            <AlertTriangle class="w-4 h-4" />
-          </div>
-        </div>
-        <div class="mt-3 flex items-baseline gap-2">
-          <span class="text-2xl sm:text-3xl font-black text-amber-400">{{ exceededTenantsCount }}</span>
-          <span class="text-xs text-slate-500 font-medium">社</span>
-        </div>
-        <p class="mt-1 text-[11px] text-slate-400">429 Rate Limit 発動中</p>
-      </div>
+      <KanmonStatCard
+        label="クォータ超過件数"
+        :value="exceededTenantsCount"
+        unit="社"
+        description="429 Rate Limit 発動中"
+        accent="amber"
+      >
+        <template #icon><AlertTriangle class="w-4 h-4" /></template>
+      </KanmonStatCard>
     </div>
 
     <!-- タブ切り替え -->

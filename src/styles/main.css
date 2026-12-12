@@ -1,3 +1,4 @@
+@import "@kanmon-hq/kanmon-ui/style.css";
 @import "tailwindcss";
 
 :host {
