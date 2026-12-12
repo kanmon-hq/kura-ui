@@ -23,10 +23,15 @@ import {
   Server,
   Plus,
   Trash2,
-  Bell,
-  Play
+  Bell
 } from '@lucide/vue'
 import { KuraApiClient } from '../api/client'
+import KuraDeleteDialog from './KuraDeleteDialog.vue'
+import KuraOperationsTab from './KuraOperationsTab.vue'
+import KuraQuotaDialog from './KuraQuotaDialog.vue'
+import KuraSettingsDialog from './KuraSettingsDialog.vue'
+import KuraSystemTab from './KuraSystemTab.vue'
+import KuraUsageDetails from './KuraUsageDetails.vue'
 import {
   getDefaultApiBaseUrl,
   getDefaultAdminKey,
@@ -40,8 +45,7 @@ import type {
   TenantOption,
   TenantSummary,
   AdminNotification,
-  AdminJobName,
-  ModelUsage
+  AdminJobName
 } from '../types'
 
 const props = withDefaults(
@@ -278,36 +282,6 @@ function normalizeBillingType(type?: string): 'capped' | 'pay_as_you_go' {
 
 function formatBillingTypeLabel(type?: string): string {
   return type === 'capped' ? 'Capped' : 'Pay As You Go'
-}
-
-// モデル別消費内訳の正規化・ソートヘルパー
-interface NormalizedModelBreakdownItem {
-  name: string
-  tokens: number
-  costUsd: number
-  promptTokens?: number
-  completionTokens?: number
-}
-
-function getModelBreakdown(models?: Record<string, ModelUsage>): NormalizedModelBreakdownItem[] {
-  if (!models) return []
-  return Object.entries(models)
-    .map(([name, val]) => ({
-      name,
-      tokens: val?.tokens ?? val?.total_tokens ?? 0,
-      costUsd: val?.cost_usd ?? val?.cost ?? 0,
-      promptTokens: val?.prompt_tokens,
-      completionTokens: val?.completion_tokens
-    }))
-    .filter((item) => item.tokens > 0 || item.costUsd > 0)
-    .sort((a, b) => (b.costUsd !== a.costUsd ? b.costUsd - a.costUsd : b.tokens - a.tokens))
-}
-
-function formatDateTime(iso?: string): string {
-  if (!iso) return '-'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('ja-JP')
 }
 
 // 物理削除確認モーダル状態管理
@@ -1149,109 +1123,7 @@ onMounted(() => {
                   <!-- アコーディオン展開行 (詳細内訳) -->
                   <tr v-if="expandedRowKey === getRowKey(t)" class="bg-slate-950/80 border-y border-slate-800/80">
                     <td colspan="10" class="p-4 sm:px-6">
-                      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                        <!-- トークン内訳 -->
-                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80 space-y-2">
-                          <div class="flex items-center justify-between text-slate-400 font-semibold text-[11px]">
-                            <span>トークン種別内訳</span>
-                            <span class="font-mono text-white">{{ t.total_tokens.toLocaleString() }} tokens</span>
-                          </div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">Prompt:</span>
-                            <span class="font-mono text-indigo-300 font-bold">
-                              {{ t.prompt_tokens.toLocaleString() }}
-                              <span v-if="t.total_tokens > 0">({{ Math.round((t.prompt_tokens / t.total_tokens) * 100) }}%)</span>
-                            </span>
-                          </div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">Completion:</span>
-                            <span class="font-mono text-cyan-300 font-bold">
-                              {{ t.completion_tokens.toLocaleString() }}
-                              <span v-if="t.total_tokens > 0">({{ Math.round((t.completion_tokens / t.total_tokens) * 100) }}%)</span>
-                            </span>
-                          </div>
-                          <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden flex">
-                            <div
-                              class="bg-indigo-500 h-full"
-                              :style="{ width: `${t.total_tokens > 0 ? (t.prompt_tokens / t.total_tokens) * 100 : 0}%` }"
-                            ></div>
-                            <div
-                              class="bg-cyan-500 h-full"
-                              :style="{ width: `${t.total_tokens > 0 ? (t.completion_tokens / t.total_tokens) * 100 : 0}%` }"
-                            ></div>
-                          </div>
-                        </div>
-
-                        <!-- 残枠状況 -->
-                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80 space-y-2">
-                          <div class="text-slate-400 font-semibold text-[11px]">クォータ残枠サマリ</div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">設定上限:</span>
-                            <span class="font-mono text-white font-bold">
-                              {{ t.service_cost_limit_usd > 0 ? `$${t.service_cost_limit_usd.toFixed(2)}` : '無制限 (従量課金)' }}
-                            </span>
-                          </div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">当月利用済コスト:</span>
-                            <span class="font-mono text-emerald-400 font-bold">${{ t.service_total_cost_usd.toFixed(4) }}</span>
-                          </div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">残り利用可能枠:</span>
-                            <span class="font-mono text-indigo-300 font-bold">
-                              {{ t.service_cost_limit_usd > 0 ? `$${Math.max(0, t.service_cost_limit_usd - t.service_total_cost_usd).toFixed(4)}` : '無制限' }}
-                            </span>
-                          </div>
-                        </div>
-
-                        <!-- モデル内訳または識別子情報 -->
-                        <div class="bg-slate-900/80 p-3 rounded-xl border border-slate-800/80 space-y-2">
-                          <div class="text-slate-400 font-semibold text-[11px]">コンテキスト情報</div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">サービス:</span>
-                            <span class="font-mono text-indigo-300">{{ t.service_id }}</span>
-                          </div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">テナントID:</span>
-                            <span class="font-mono text-slate-300">{{ t.tenant_id || '(サービス全体枠のためなし)' }}</span>
-                          </div>
-                          <div class="flex justify-between text-[11px]">
-                            <span class="text-slate-400">集計対象月:</span>
-                            <span class="font-mono text-slate-400">{{ t.month || '当月' }}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <!-- モデル別利用内訳 -->
-                      <div class="mt-4 bg-slate-900/80 p-3.5 rounded-xl border border-slate-800/80 space-y-2.5">
-                        <div class="flex items-center justify-between text-[11px]">
-                          <span class="text-slate-300 font-semibold">モデル別消費内訳 (Chat / Messages / Embeddings)</span>
-                          <span class="text-slate-500 font-mono">{{ getModelBreakdown(t.models).length }} モデル</span>
-                        </div>
-                        <div v-if="getModelBreakdown(t.models).length > 0" class="space-y-2">
-                          <div
-                            v-for="m in getModelBreakdown(t.models)"
-                            :key="m.name"
-                            class="space-y-1"
-                          >
-                            <div class="flex items-center justify-between text-[11px] gap-3">
-                              <span class="font-mono text-indigo-300 truncate">{{ m.name }}</span>
-                              <div class="flex items-center gap-3 shrink-0 font-mono">
-                                <span class="text-slate-300">{{ m.tokens.toLocaleString() }} tokens</span>
-                                <span class="text-emerald-400 font-bold">${{ m.costUsd.toFixed(4) }}</span>
-                              </div>
-                            </div>
-                            <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-                              <div
-                                class="bg-indigo-500 h-full"
-                                :style="{ width: `${t.total_tokens > 0 ? Math.min(100, (m.tokens / t.total_tokens) * 100) : 100}%` }"
-                              ></div>
-                            </div>
-                          </div>
-                        </div>
-                        <p v-else class="text-[11px] text-slate-500">
-                          モデル別の詳細内訳はまだ記録されていません。
-                        </p>
-                      </div>
+                      <KuraUsageDetails :usage="t" />
                     </td>
                   </tr>
                 </template>
@@ -1320,568 +1192,49 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- ─── タブ 2: 通知 & バッチ運用 ────────────────────────────────────── -->
-    <div v-if="activeTab === 'operations'" class="space-y-6">
-      <!-- バッチジョブ手動実行パネル -->
-      <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-4 shadow-xl">
-        <div class="flex items-center justify-between">
-          <div>
-            <h2 class="text-sm font-bold text-white flex items-center gap-2">
-              <Zap class="w-4 h-4 text-indigo-400" />
-              <span>管理バッチジョブ手動実行</span>
-            </h2>
-            <p class="text-[11px] text-slate-400 mt-0.5">
-              カウンタ補正・予算アラート判定・月次レポート生成を即時トリガーします（Admin API Key 必須）。
-            </p>
-          </div>
-        </div>
+    <KuraOperationsTab
+      v-if="activeTab === 'operations'"
+      v-model:notification-limit="notificationLimit"
+      :notifications="notifications"
+      :is-loading-notifications="isLoadingNotifications"
+      :running-job="runningJob"
+      @refresh-notifications="fetchNotifications"
+      @trigger-job="triggerAdminJob"
+    />
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
-            <div class="space-y-1">
-              <div class="flex items-center justify-between">
-                <h3 class="text-xs font-bold text-white">カウンタ即時補正</h3>
-                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-cyan-300 border border-slate-800">POST /jobs/reconcile</span>
-              </div>
-              <p class="text-[11px] text-slate-400 leading-relaxed">
-                集計ストアの実績からコスト管理ストア（Valkey 等）のカウンタを再計算して整合性を補正します。
-              </p>
-            </div>
-            <button
-              @click="triggerAdminJob('reconcile')"
-              :disabled="runningJob !== null"
-              class="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-            >
-              <RefreshCw v-if="runningJob === 'reconcile'" class="w-3.5 h-3.5 animate-spin" />
-              <Play v-else class="w-3.5 h-3.5" />
-              <span>{{ runningJob === 'reconcile' ? '実行中...' : '補正を実行' }}</span>
-            </button>
-          </div>
+    <KuraSystemTab v-if="activeTab === 'system'" />
 
-          <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
-            <div class="space-y-1">
-              <div class="flex items-center justify-between">
-                <h3 class="text-xs font-bold text-white">予算アラート判定</h3>
-                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-amber-300 border border-slate-800">quota_alerts</span>
-              </div>
-              <p class="text-[11px] text-slate-400 leading-relaxed">
-                全サービス・テナントの予算消化率をチェックし、閾値超過時にアプリ内通知を生成します。
-              </p>
-            </div>
-            <button
-              @click="triggerAdminJob('quota_alerts')"
-              :disabled="runningJob !== null"
-              class="w-full py-2 px-3 bg-slate-800 hover:bg-amber-600 hover:text-white disabled:opacity-50 text-amber-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-amber-800/60 transition-all"
-            >
-              <RefreshCw v-if="runningJob === 'quota_alerts'" class="w-3.5 h-3.5 animate-spin" />
-              <Play v-else class="w-3.5 h-3.5" />
-              <span>{{ runningJob === 'quota_alerts' ? '実行中...' : 'アラート判定を実行' }}</span>
-            </button>
-          </div>
+    <KuraQuotaDialog
+      :open="showQuotaModal"
+      :mode="quotaModalMode"
+      :services="currentServicesList"
+      :is-loading="isLoading"
+      v-model:form="quotaForm"
+      v-model:new-quota-scope="newQuotaScope"
+      v-model:is-custom-service="isCustomService"
+      @close="showQuotaModal = false"
+      @save="submitUpdateQuota"
+    />
 
-          <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
-            <div class="space-y-1">
-              <div class="flex items-center justify-between">
-                <h3 class="text-xs font-bold text-white">月次レポート生成</h3>
-                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-emerald-300 border border-slate-800">monthly_report</span>
-              </div>
-              <p class="text-[11px] text-slate-400 leading-relaxed">
-                月次利用実績レポートを集計し、通知履歴へサマリを記録します。
-              </p>
-            </div>
-            <button
-              @click="triggerAdminJob('monthly_report')"
-              :disabled="runningJob !== null"
-              class="w-full py-2 px-3 bg-slate-800 hover:bg-emerald-600 hover:text-white disabled:opacity-50 text-emerald-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-800/60 transition-all"
-            >
-              <RefreshCw v-if="runningJob === 'monthly_report'" class="w-3.5 h-3.5 animate-spin" />
-              <Play v-else class="w-3.5 h-3.5" />
-              <span>{{ runningJob === 'monthly_report' ? '実行中...' : 'レポート生成を実行' }}</span>
-            </button>
-          </div>
-        </div>
-      </div>
+    <KuraSettingsDialog
+      :open="showSettingsModal"
+      v-model:settings-form="settingsForm"
+      :current-admin-key="currentAdminKey"
+      :default-env-base-url="defaultEnvBaseUrl"
+      :is-testing="isTesting"
+      :test-result="testResult"
+      @close="showSettingsModal = false"
+      @test="testConnection"
+      @reset="resetSettings"
+      @save="saveSettings"
+    />
 
-      <!-- アプリ内通知一覧パネル -->
-      <div class="bg-slate-900/60 rounded-2xl border border-slate-800 shadow-xl overflow-hidden">
-        <div class="p-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
-            <Bell class="w-4 h-4 text-indigo-400" />
-            <h2 class="text-sm font-bold text-white">アプリ内通知一覧</h2>
-            <span class="text-xs text-slate-400 font-mono">({{ notifications.length }} 件)</span>
-          </div>
-          <div class="flex items-center gap-2 text-xs">
-            <span class="text-slate-400">取得上限:</span>
-            <select
-              id="kura-notification-limit"
-              name="notificationLimit"
-              v-model.number="notificationLimit"
-              @change="fetchNotifications()"
-              class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none cursor-pointer"
-            >
-              <option :value="20">20 件</option>
-              <option :value="50">50 件</option>
-              <option :value="100">100 件</option>
-            </select>
-            <button
-              @click="fetchNotifications()"
-              :disabled="isLoadingNotifications"
-              class="px-3 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer border border-slate-700"
-            >
-              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isLoadingNotifications }" />
-              <span>更新</span>
-            </button>
-          </div>
-        </div>
-
-        <div v-if="notifications.length > 0" class="divide-y divide-slate-800/70">
-          <div
-            v-for="ntf in notifications"
-            :key="ntf.id"
-            class="p-4 hover:bg-slate-800/20 transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-2"
-          >
-            <div class="space-y-1 flex-1 min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span
-                  class="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase font-bold border"
-                  :class="(ntf.is_alert || ntf.type === 'alert')
-                    ? 'bg-rose-950/80 text-rose-300 border-rose-800'
-                    : ntf.type === 'report'
-                      ? 'bg-indigo-950/80 text-indigo-300 border-indigo-800'
-                      : 'bg-slate-950 text-slate-300 border-slate-700'"
-                >
-                  {{ ntf.type || (ntf.is_alert ? 'alert' : 'info') }}
-                </span>
-                <span class="text-xs font-bold text-white">{{ ntf.title }}</span>
-              </div>
-              <p class="text-xs text-slate-300 whitespace-pre-wrap break-words leading-relaxed">
-                {{ ntf.message }}
-              </p>
-            </div>
-            <span class="text-[11px] font-mono text-slate-500 shrink-0">
-              {{ formatDateTime(ntf.created_at) }}
-            </span>
-          </div>
-        </div>
-        <div v-else class="py-10 text-center text-xs text-slate-500">
-          保存されている通知はありません。
-        </div>
-      </div>
-    </div>
-
-    <!-- ─── タブ 3: システム仕様 & ルーティング ────────────────────────── -->
-    <div v-if="activeTab === 'system'" class="space-y-6">
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-3">
-          <div class="flex items-center gap-2 text-indigo-400">
-            <Layers class="w-5 h-5" />
-            <h3 class="font-bold text-white text-sm">マルチプロトコル LLM プロキシ</h3>
-          </div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            OpenAI 互換（<code class="text-indigo-300">/v1/chat/completions</code>, <code class="text-indigo-300">/v1/embeddings</code>）、Anthropic Messages（<code class="text-indigo-300">/v1/messages</code>）、Realtime WebSocket に対応し、テナント別のリアルタイムトークン計測とコスト換算を行います。
-          </p>
-        </div>
-
-        <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-3">
-          <div class="flex items-center gap-2 text-cyan-400">
-            <Zap class="w-5 h-5" />
-            <h3 class="font-bold text-white text-sm">2階層クレジット制御 &amp; アトミック集計</h3>
-          </div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            サービス全体の総上限（親枠）とテナント個別上限（子枠）の 2 段階でクォータを制御。DynamoDB / Cosmos DB / Firestore / SQLite / Valkey の各バックエンドで高並列安全なアトミック集計を実施します。
-          </p>
-        </div>
-
-        <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-3">
-          <div class="flex items-center gap-2 text-emerald-400">
-            <Server class="w-5 h-5" />
-            <h3 class="font-bold text-white text-sm">ストリーミング &amp; ライフサイクル運用</h3>
-          </div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            SSE ストリーミングのチャンク単位トークン計測に加え、解約時のテナント・サービス物理削除 API、カウンタ即時補正バッチ、アプリ内通知による運用自動化を備えています。
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <!-- ─── モーダル: クォータ・上限設定 (サービス親枠 / テナント個別) ──────────── -->
-    <div v-if="showQuotaModal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
-            <h3 class="text-base font-bold text-white">
-              {{ quotaModalMode === 'edit_service' ? '親枠（サービス全体）上限設定' : quotaModalMode === 'edit_tenant' ? 'テナント個別枠 上限設定' : 'クォータ・上限設定の登録' }}
-            </h3>
-            <p class="text-xs text-slate-400 mt-0.5">
-              {{ quotaModalMode === 'edit_service' ? 'サービス配下全体の共通総上限クレジットを更新します' : quotaModalMode === 'edit_tenant' ? `テナント「${quotaForm.tenant_id}」の個別クレジット枠を更新します` : '親枠または個別テナント枠を新たに登録・設定します' }}
-            </p>
-          </div>
-          <button @click="showQuotaModal = false" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
-        </div>
-
-        <div class="space-y-4 text-xs">
-          <!-- 新規登録時のみ: 枠種別の選択タブ -->
-          <div v-if="quotaModalMode === 'create'" class="space-y-1.5">
-            <label class="block font-semibold text-slate-300">登録種別 (スコープ) <span class="text-rose-400">*</span></label>
-            <div class="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                @click="newQuotaScope = 'service'"
-                class="px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center"
-                :class="newQuotaScope === 'service'
-                  ? 'bg-indigo-950 text-indigo-300 border-indigo-600 shadow-md shadow-indigo-950/50'
-                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-              >
-                親枠 (サービス全体)
-              </button>
-              <button
-                type="button"
-                @click="newQuotaScope = 'tenant'"
-                class="px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center"
-                :class="newQuotaScope === 'tenant'
-                  ? 'bg-cyan-950 text-cyan-300 border-cyan-600 shadow-md shadow-cyan-950/50'
-                  : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'"
-              >
-                個別枠 (テナント)
-              </button>
-            </div>
-            <p class="text-[11px] text-slate-400">
-              {{ newQuotaScope === 'service' ? 'サービス配下の全テナントに適用される総上限（親枠）を設定します。' : '特定テナントに適用される個別上限（子枠）を設定します。' }}
-            </p>
-          </div>
-
-          <!-- 対象サービス (Service ID) -->
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="block font-semibold text-slate-300">対象サービス (Service ID) <span class="text-rose-400">*</span></label>
-              <!-- 新規登録時のみ切り替えボタンを表示 -->
-              <button
-                v-if="quotaModalMode === 'create'"
-                type="button"
-                @click="() => {
-                  isCustomService = !isCustomService
-                  if (isCustomService) {
-                    quotaForm.service_id = ''
-                  } else {
-                    quotaForm.service_id = currentServicesList[0] || 'itcp-service'
-                  }
-                }"
-                class="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium transition-colors cursor-pointer"
-              >
-                {{ isCustomService ? '← 登録済み一覧から選択' : '＋ 新規サービスIDを入力' }}
-              </button>
-            </div>
-
-            <!-- 編集モードの場合: サービスIDは変更不可で固定表示 -->
-            <div v-if="quotaModalMode !== 'create'" class="px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
-              <span class="font-mono text-indigo-300 font-bold text-xs">{{ quotaForm.service_id }}</span>
-              <span class="text-[10px] text-slate-500 font-medium">※固定（変更不可）</span>
-            </div>
-
-            <!-- 新規作成 & 既存選択 -->
-            <div v-else-if="!isCustomService">
-              <select
-                id="kura-quota-service-select"
-                name="quotaServiceId"
-                v-model="quotaForm.service_id"
-                @change="() => {
-                  if (quotaForm.service_id === '__new__') {
-                    isCustomService = true
-                    quotaForm.service_id = ''
-                  }
-                }"
-                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500 cursor-pointer"
-              >
-                <option v-for="svc in currentServicesList" :key="svc" :value="svc">
-                  {{ svc }}
-                </option>
-                <option value="__new__">＋ 新しいサービスIDを直接入力...</option>
-              </select>
-            </div>
-
-            <!-- 新規作成 & 直接入力 -->
-            <div v-else class="space-y-1">
-              <input
-                id="kura-quota-service-input"
-                name="quotaCustomServiceId"
-                v-model="quotaForm.service_id"
-                type="text"
-                placeholder="例: notification-service, auth-service, order-api"
-                class="w-full bg-slate-950 border border-indigo-500/80 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-400 shadow-sm shadow-indigo-500/10"
-                autofocus
-              />
-              <p class="text-[11px] text-indigo-300/80">
-                ※ 未登録の新しいサービス識別子を事前登録します。保存後に管理対象サービスへ自動追加されます。
-              </p>
-            </div>
-          </div>
-
-          <!-- 対象テナント (Tenant ID) -->
-          <div>
-            <label class="block font-semibold text-slate-300 mb-1">
-              対象テナント (Tenant ID)
-              <span v-if="quotaModalMode === 'create' && newQuotaScope === 'tenant'" class="text-rose-400">*</span>
-            </label>
-
-            <!-- 1. 親枠更新時: テナントID入力は不要・非表示 -->
-            <div v-if="quotaModalMode === 'edit_service'" class="px-3.5 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-slate-400 text-xs flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                <span class="text-indigo-300 font-bold">サービス全体（親枠）</span>
-              </div>
-              <span class="text-[10px] text-slate-500">テナント指定なし</span>
-            </div>
-
-            <!-- 2. テナント個別更新時: テナントIDは固定表示 -->
-            <div v-else-if="quotaModalMode === 'edit_tenant'" class="px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
-              <span class="font-mono text-cyan-300 font-bold text-xs">{{ quotaForm.tenant_id }}</span>
-              <span class="text-[10px] text-slate-500 font-medium">※固定（変更不可）</span>
-            </div>
-
-            <!-- 3. 新規作成 - 親枠選択時 -->
-            <div v-else-if="newQuotaScope === 'service'" class="px-3.5 py-2.5 bg-slate-950/80 border border-slate-800 rounded-xl text-slate-400 text-xs flex items-center justify-between">
-              <div class="flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                <span class="text-indigo-300 font-bold">サービス全体（親枠）</span>
-              </div>
-              <span class="text-[10px] text-slate-500">入力不要（全テナント共通）</span>
-            </div>
-
-            <!-- 4. 新規作成 - 個別枠選択時 -->
-            <div v-else class="space-y-1">
-              <input
-                id="kura-quota-tenant-input"
-                name="quotaTenantId"
-                v-model="quotaForm.tenant_id"
-                type="text"
-                placeholder="例: tenant-a, tenant-finance, tenant-marketing"
-                class="w-full bg-slate-950 border border-cyan-700/80 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
-              />
-              <p class="text-[11px] text-cyan-300/80">
-                個別上限を設定するテナントの識別子を入力してください。
-              </p>
-            </div>
-          </div>
-
-          <!-- 月次コスト上限 (USD) -->
-          <div>
-            <label class="block font-semibold text-slate-300 mb-1">月次コスト上限 (USD, 0 = 無制限)</label>
-            <input
-              id="kura-quota-cost-limit"
-              name="quotaCostLimit"
-              v-model.number="quotaForm.cost_limit"
-              type="number"
-              step="0.01"
-              min="0"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500"
-            />
-          </div>
-
-          <!-- 課金モード -->
-          <div>
-            <label class="block font-semibold text-slate-300 mb-1">課金モード</label>
-            <select
-              id="kura-quota-billing-type"
-              name="quotaBillingType"
-              v-model="quotaForm.billing_type"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer"
-            >
-              <option value="capped">Capped (上限到達時に 429 遮断)</option>
-              <option value="pay_as_you_go">Pay As You Go (従量課金)</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
-          <button
-            @click="showQuotaModal = false"
-            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            キャンセル
-          </button>
-          <button
-            @click="submitUpdateQuota"
-            :disabled="isLoading"
-            class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/30"
-          >
-            <CheckCircle2 class="w-3.5 h-3.5" />
-            <span>設定を保存</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- モーダル: 接続エンドポイント設定 -->
-    <div v-if="showSettingsModal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div class="flex items-center gap-2.5">
-            <div class="p-2 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-              <Settings class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-base font-bold text-white">接続エンドポイント設定</h3>
-              <p class="text-[11px] text-slate-400">Nginx / Tollgate リバースプロキシ・Gateway の接続 URL 変更</p>
-            </div>
-          </div>
-          <button @click="showSettingsModal = false" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
-        </div>
-
-        <div class="space-y-4 text-xs">
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="font-semibold text-slate-300">API Base URL (エンドポイント)</label>
-              <span class="text-[10px] text-slate-500 font-mono">
-                環境変数: {{ defaultEnvBaseUrl || '(未指定)' }}
-              </span>
-            </div>
-            <div class="relative">
-              <input
-                id="kura-settings-api-base-url"
-                name="settingsApiBaseUrl"
-                v-model="settingsForm.apiBaseUrl"
-                type="text"
-                placeholder="例: http://localhost:8080 または /api/kura"
-                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <p class="text-[11px] text-slate-400 mt-1">
-              ※ 空文字の場合は同一オリジン（<code>/v1/...</code>）または Vite プロキシを使用します。
-            </p>
-          </div>
-
-          <div>
-            <div class="flex items-center justify-between mb-1">
-              <label class="font-semibold text-slate-300">Admin API Key (管理者キー)</label>
-              <span class="text-[10px] text-slate-500 font-mono">
-                {{ currentAdminKey ? '設定済み' : '未設定' }}
-              </span>
-            </div>
-            <div class="relative">
-              <input
-                id="kura-settings-admin-key"
-                name="settingsAdminKey"
-                v-model="settingsForm.adminKey"
-                type="password"
-                placeholder="X-Admin-API-Key (ADMIN_API_KEY)"
-                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-            <p class="text-[11px] text-slate-400 mt-1">
-              ※ 利用量取得・上限変更に必要な管理者認証キーです。
-            </p>
-          </div>
-
-
-
-          <!-- 接続テスト結果 -->
-          <div v-if="testResult" class="p-3 rounded-xl border text-xs" :class="testResult.success ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-rose-950/40 border-rose-800 text-rose-300'">
-            <div class="flex items-center gap-2">
-              <CheckCircle2 v-if="testResult.success" class="w-4 h-4 text-emerald-400 shrink-0" />
-              <AlertTriangle v-else class="w-4 h-4 text-rose-400 shrink-0" />
-              <span class="font-bold">{{ testResult.success ? '接続テスト成功' : '接続テスト失敗' }}</span>
-              <span v-if="testResult.latencyMs !== undefined" class="text-[10px] opacity-75 font-mono">({{ testResult.latencyMs }}ms)</span>
-            </div>
-            <p class="mt-1 text-[11px] opacity-90 break-all">{{ testResult.message }}</p>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
-          <div class="flex items-center gap-2">
-            <button
-              @click="testConnection"
-              :disabled="isTesting"
-              class="px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-indigo-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': isTesting }" />
-              <span>接続テスト</span>
-            </button>
-            <button
-              @click="resetSettings"
-              class="px-3 py-2 text-slate-400 hover:text-slate-200 text-xs font-medium cursor-pointer"
-            >
-              初期値に戻す
-            </button>
-          </div>
-          <div class="flex items-center gap-2">
-            <button
-              @click="showSettingsModal = false"
-              class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
-            >
-              キャンセル
-            </button>
-            <button
-              @click="saveSettings"
-              class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-indigo-600/30 cursor-pointer transition-all"
-            >
-              保存して接続
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ─── モーダル: 物理削除確認 (サービス全体 / テナント個別) ──────────────── -->
-    <div v-if="showDeleteModal && deleteTarget" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-      <div class="bg-slate-900 border border-rose-900/80 rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div class="flex items-center gap-2.5">
-            <div class="p-2 rounded-xl bg-rose-500/10 text-rose-400 border border-rose-500/30">
-              <Trash2 class="w-5 h-5" />
-            </div>
-            <div>
-              <h3 class="text-base font-bold text-white">
-                {{ deleteTarget.is_service_level ? 'サービス全データの物理削除' : 'テナントデータの物理削除' }}
-              </h3>
-              <p class="text-[11px] text-rose-300">
-                この操作は取り消せません
-              </p>
-            </div>
-          </div>
-          <button @click="showDeleteModal = false" class="text-slate-400 hover:text-white cursor-pointer text-lg">&times;</button>
-        </div>
-
-        <div class="space-y-3 text-xs">
-          <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="text-slate-400">対象サービス:</span>
-              <span class="font-mono font-bold text-indigo-300">{{ deleteTarget.service_id }}</span>
-            </div>
-            <div v-if="!deleteTarget.is_service_level" class="flex items-center justify-between">
-              <span class="text-slate-400">対象テナント:</span>
-              <span class="font-mono font-bold text-cyan-300">{{ deleteTarget.tenant_id }}</span>
-            </div>
-          </div>
-
-          <p class="text-[11px] text-rose-200/90 leading-relaxed bg-rose-950/40 border border-rose-900/60 rounded-xl p-3">
-            {{
-              deleteTarget.is_service_level
-                ? 'サービス親枠設定、カタログ、配下の全テナント設定および全利用実績・カウンターを完全に物理削除します。'
-                : '該当テナントの個別設定、カタログ、月次利用実績・カウンターを完全に物理削除します。'
-            }}
-          </p>
-        </div>
-
-        <div class="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
-          <button
-            @click="showDeleteModal = false"
-            :disabled="isDeleting"
-            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-300 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            キャンセル
-          </button>
-          <button
-            @click="confirmDelete"
-            :disabled="isDeleting"
-            class="px-4 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg shadow-rose-600/30 transition-all"
-          >
-            <RefreshCw v-if="isDeleting" class="w-3.5 h-3.5 animate-spin" />
-            <Trash2 v-else class="w-3.5 h-3.5" />
-            <span>{{ isDeleting ? '削除中...' : '完全に削除する' }}</span>
-          </button>
-        </div>
-      </div>
-    </div>
+    <KuraDeleteDialog
+      :target="showDeleteModal ? deleteTarget : null"
+      :is-deleting="isDeleting"
+      @close="showDeleteModal = false"
+      @confirm="confirmDelete"
+    />
 
   </div>
 </template>
