@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { AlertTriangle, CheckCircle2, RefreshCw, Settings } from '@lucide/vue'
-import { KanmonButton, KanmonModal } from '@kanmon-hq/kanmon-ui'
+import { KanmonButton, KanmonInput, KanmonModal } from '@kanmon-hq/kanmon-ui'
 
 const props = defineProps<{
   open: boolean
@@ -57,13 +57,12 @@ const adminKey = computed({
             </span>
           </div>
           <div class="relative">
-            <input
+            <KanmonInput
               id="kura-settings-api-base-url"
               name="settingsApiBaseUrl"
               v-model="apiBaseUrl"
               type="text"
               placeholder="例: http://localhost:8080 または /api/kura"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
             />
           </div>
           <p class="text-[11px] text-slate-400 mt-1">
@@ -79,13 +78,12 @@ const adminKey = computed({
             </span>
           </div>
           <div class="relative">
-            <input
+            <KanmonInput
               id="kura-settings-admin-key"
               name="settingsAdminKey"
               v-model="adminKey"
               type="password"
               placeholder="X-Admin-API-Key (ADMIN_API_KEY)"
-              class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-slate-100 font-mono text-xs placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
             />
           </div>
           <p class="text-[11px] text-slate-400 mt-1">

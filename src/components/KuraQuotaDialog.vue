@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CheckCircle2 } from '@lucide/vue'
-import { KanmonButton, KanmonModal } from '@kanmon-hq/kanmon-ui'
+import { KanmonButton, KanmonInput, KanmonModal } from '@kanmon-hq/kanmon-ui'
 
 interface QuotaForm {
   service_id: string
@@ -118,13 +118,12 @@ const emit = defineEmits<{
           </div>
 
           <div v-else class="space-y-1">
-            <input
+            <KanmonInput
               id="kura-quota-service-input"
               name="quotaCustomServiceId"
               v-model="form.service_id"
               type="text"
               placeholder="例: notification-service, auth-service, order-api"
-              class="w-full bg-slate-950 border border-indigo-500/80 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-400 shadow-sm shadow-indigo-500/10"
               autofocus
             />
             <p class="text-[11px] text-indigo-300/80">
@@ -161,13 +160,12 @@ const emit = defineEmits<{
           </div>
 
           <div v-else class="space-y-1">
-            <input
+            <KanmonInput
               id="kura-quota-tenant-input"
               name="quotaTenantId"
               v-model="form.tenant_id"
               type="text"
               placeholder="例: tenant-a, tenant-finance, tenant-marketing"
-              class="w-full bg-slate-950 border border-cyan-700/80 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-cyan-500"
             />
             <p class="text-[11px] text-cyan-300/80">
               個別上限を設定するテナントの識別子を入力してください。
@@ -177,14 +175,13 @@ const emit = defineEmits<{
 
         <div>
           <label class="block font-semibold text-slate-300 mb-1">月次コスト上限 (USD, 0 = 無制限)</label>
-          <input
+          <KanmonInput
             id="kura-quota-cost-limit"
             name="quotaCostLimit"
             v-model.number="form.cost_limit"
             type="number"
             step="0.01"
             min="0"
-            class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500"
           />
         </div>
 

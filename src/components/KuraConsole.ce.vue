@@ -25,7 +25,7 @@ import {
   Trash2,
   Bell
 } from '@lucide/vue'
-import { KanmonStatCard } from '@kanmon-hq/kanmon-ui'
+import { KanmonAlert, KanmonPanel, KanmonStatCard, KanmonTabs } from '@kanmon-hq/kanmon-ui'
 import { KuraApiClient } from '../api/client'
 import KuraDeleteDialog from './KuraDeleteDialog.vue'
 import KuraOperationsTab from './KuraOperationsTab.vue'
@@ -273,7 +273,19 @@ const isLoading = ref(false)
 const alertMessage = ref('')
 const alertType = ref<'success' | 'error'>('success')
 
-const activeTab = ref<'usage' | 'operations' | 'system'>('usage')
+const activeTab = ref<string>('usage')
+const consoleTabs = computed(() => [
+  { id: 'usage', label: 'クォータ & 消費一覧', icon: Users },
+  {
+    id: 'operations',
+    label: '通知 & バッチ運用',
+    icon: Bell,
+    ...(alertNotificationsCount.value > 0
+      ? { badge: alertNotificationsCount.value, badgeTone: 'danger' as const }
+      : {})
+  },
+  { id: 'system', label: 'システム仕様 & ルーティング', icon: Sliders }
+])
 const serviceReportsMap = ref<Record<string, ServiceMonthlyReport>>({})
 
 // 課金タイプ正規化・表示ヘルパー
@@ -789,16 +801,18 @@ onMounted(() => {
     </div>
 
     <!-- アラートメッセージ通知 -->
-    <div
+    <KanmonAlert
       v-if="alertMessage"
-      class="p-4 rounded-2xl flex items-center gap-3 text-xs sm:text-sm border"
-      :class="alertType === 'success' ? 'bg-emerald-950/40 border-emerald-800 text-emerald-300' : 'bg-rose-950/40 border-rose-800 text-rose-300'"
+      :variant="alertType"
+      dismissible
+      @dismiss="alertMessage = ''"
     >
-      <CheckCircle2 v-if="alertType === 'success'" class="w-5 h-5 text-emerald-400 shrink-0" />
-      <AlertTriangle v-else class="w-5 h-5 text-rose-400 shrink-0" />
-      <span class="flex-1">{{ alertMessage }}</span>
-      <button @click="alertMessage = ''" class="text-slate-400 hover:text-white">&times;</button>
-    </div>
+      <template #icon>
+        <CheckCircle2 v-if="alertType === 'success'" class="w-5 h-5 text-emerald-400 shrink-0" />
+        <AlertTriangle v-else class="w-5 h-5 text-rose-400 shrink-0" />
+      </template>
+      {{ alertMessage }}
+    </KanmonAlert>
 
     <!-- 4大メトリクスカード -->
     <!-- 4大メトリクスカード (全サービス合算) -->
@@ -845,40 +859,7 @@ onMounted(() => {
     </div>
 
     <!-- タブ切り替え -->
-    <div class="flex items-center gap-2 border-b border-slate-800">
-      <button
-        @click="activeTab = 'usage'"
-        class="pb-3 px-4 text-xs sm:text-sm font-bold border-b-2 flex items-center gap-2 transition-colors cursor-pointer"
-        :class="activeTab === 'usage' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-400 hover:text-slate-200'"
-      >
-        <Users class="w-4 h-4" />
-        <span>クォータ &amp; 消費一覧</span>
-      </button>
-
-      <button
-        @click="activeTab = 'operations'"
-        class="pb-3 px-4 text-xs sm:text-sm font-bold border-b-2 flex items-center gap-2 transition-colors cursor-pointer"
-        :class="activeTab === 'operations' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-400 hover:text-slate-200'"
-      >
-        <Bell class="w-4 h-4" />
-        <span>通知 &amp; バッチ運用</span>
-        <span
-          v-if="alertNotificationsCount > 0"
-          class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40"
-        >
-          {{ alertNotificationsCount }}
-        </span>
-      </button>
-
-      <button
-        @click="activeTab = 'system'"
-        class="pb-3 px-4 text-xs sm:text-sm font-bold border-b-2 flex items-center gap-2 transition-colors cursor-pointer"
-        :class="activeTab === 'system' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-400 hover:text-slate-200'"
-      >
-        <Sliders class="w-4 h-4" />
-        <span>システム仕様 &amp; ルーティング</span>
-      </button>
-    </div>
+    <KanmonTabs v-model="activeTab" :tabs="consoleTabs" accent="indigo" />
 
     <!-- ─── タブ 1: クォータ & 消費一覧 ──────────────────────────────────── -->
     <div v-if="activeTab === 'usage'" class="space-y-6">
@@ -960,7 +941,7 @@ onMounted(() => {
       </div>
 
       <!-- フル幅: クォータ & 利用実績一覧テーブル -->
-      <div class="bg-slate-900/60 rounded-2xl border border-slate-800 shadow-xl overflow-hidden flex flex-col justify-between">
+      <KanmonPanel padding="none" overflow="hidden" class="flex flex-col justify-between">
         <div>
           <div class="p-4 border-b border-slate-800 flex items-center justify-between">
             <div class="flex items-center gap-2.5">
@@ -1172,7 +1153,7 @@ onMounted(() => {
             </button>
           </div>
         </div>
-      </div>
+      </KanmonPanel>
     </div>
 
     <KuraOperationsTab

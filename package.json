@@ -47,7 +47,7 @@
     "vue": "^3.5.47"
   },
   "devDependencies": {
-    "@kanmon-hq/kanmon-ui": "^0.1.0",
+    "@kanmon-hq/kanmon-ui": "^0.2.0",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^6.1.1",
     "tailwindcss": "^4.3.5",
