@@ -2,55 +2,16 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import dts from 'vite-plugin-dts'
-import { resolve } from 'path'
+import { createKanmonWebComponentConfig } from '@kanmon-hq/kanmon-ui/vite'
 
-export default defineConfig({
-  plugins: [
-    tailwindcss(),
-    vue({
-      customElement: true,
-    }),
-    dts({
-      insertTypesEntry: true,
-    })
-  ],
-  resolve: {
-    alias: {
-      '@': resolve(import.meta.dirname, 'src')
-    }
-  },
-  server: {
+export default defineConfig(
+  createKanmonWebComponentConfig({
+    rootDir: import.meta.dirname,
+    libName: 'KuraUI',
+    fileNameBase: 'kura-ui',
     port: 5173,
-    proxy: {
-      '/v1': {
-        target: 'http://localhost:8080',
-        changeOrigin: true
-      },
-      '/livez': {
-        target: 'http://localhost:8080',
-        changeOrigin: true
-      },
-      '/readyz': {
-        target: 'http://localhost:8080',
-        changeOrigin: true
-      }
-    }
-  },
-  define: {
-    'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV || 'production')
-  },
-  build: {
-    lib: {
-      entry: resolve(import.meta.dirname, 'src/index.ts'),
-      name: 'KuraUI',
-      fileName: (format) => `kura-ui.${format === 'es' ? 'js' : format + '.cjs'}`,
-      formats: ['es', 'umd']
-    },
-    rolldownOptions: {
-      output: {
-        exports: 'named',
-        globals: {}
-      }
-    }
-  }
-})
+    proxyTarget: 'http://localhost:8080',
+    proxyPaths: ['/v1', '/livez', '/readyz'],
+    plugins: { vue, tailwindcss, dts }
+  })
+)

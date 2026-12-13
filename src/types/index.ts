@@ -1,9 +1,7 @@
-export interface TenantOption {
-  id: string
-  name: string
-  status?: string
-  plan_id?: string
-}
+import type { KanmonHealthStatus, KanmonTenantOption } from '@kanmon-hq/kanmon-ui'
+
+export type TenantOption = KanmonTenantOption
+export type HealthData = Partial<KanmonHealthStatus>
 
 export interface ServiceReportModel {
   tokens: number
@@ -47,11 +45,6 @@ export interface ServiceMonthlyReport {
   billing_type: string
   models?: Record<string, ServiceReportModel>
   tenants?: Record<string, any>
-}
-
-export interface HealthData {
-  status?: string
-  database?: string
 }
 
 export interface UpdateCreditLimitInput {

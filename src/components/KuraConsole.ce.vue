@@ -2,36 +2,45 @@
 import { ref, onMounted, computed, watch } from 'vue'
 import {
   Cpu,
-  RefreshCw,
-  Search,
   Sliders,
   DollarSign,
   Users,
-  PieChart,
-  CheckCircle2,
   AlertTriangle,
-  Settings,
-  ChevronRight,
-  ChevronDown,
-  ShieldCheck,
   Zap,
-  Globe,
-  Database,
-  Lock,
   Layers,
-  Sparkles,
   Server,
   Plus,
   Trash2,
   Bell
 } from '@lucide/vue'
-import { KanmonAlert, KanmonPanel, KanmonStatCard, KanmonTabs } from '@kanmon-hq/kanmon-ui'
+import {
+  KanmonBadge,
+  KanmonButton,
+  KanmonConfirmDialog,
+  KanmonConsoleShell,
+  KanmonDataTable,
+  KanmonFeatureGrid,
+  KanmonFilterBar,
+  KanmonFormModal,
+  KanmonPagination,
+  KanmonSelect,
+  formatUsd,
+  parseTenantsJson,
+  readKanmonStorage,
+  useKanmonAction,
+  useKanmonAlert,
+  useKanmonConnection,
+  writeKanmonStorage
+} from '@kanmon-hq/kanmon-ui'
+import type {
+  KanmonConnectionField,
+  KanmonFeatureItem,
+  KanmonFormFieldSchema,
+  KanmonStatItem,
+  KanmonTableColumn
+} from '@kanmon-hq/kanmon-ui'
 import { KuraApiClient } from '../api/client'
-import KuraDeleteDialog from './KuraDeleteDialog.vue'
 import KuraOperationsTab from './KuraOperationsTab.vue'
-import KuraQuotaDialog from './KuraQuotaDialog.vue'
-import KuraSettingsDialog from './KuraSettingsDialog.vue'
-import KuraSystemTab from './KuraSystemTab.vue'
 import KuraUsageDetails from './KuraUsageDetails.vue'
 import {
   getDefaultApiBaseUrl,
@@ -42,7 +51,6 @@ import {
 import type {
   TenantLlmUsage,
   ServiceMonthlyReport,
-  HealthData,
   TenantOption,
   TenantSummary,
   AdminNotification,
@@ -70,210 +78,94 @@ const props = withDefaults(
   }
 )
 
-// 初期値の解決関数 (localStorage > props > config/env)
-function getInitialBaseUrl(): string {
-  if (typeof window !== 'undefined') {
-    const saved = localStorage.getItem('kura_ui_api_base_url')
-    if (saved !== null) return saved
-  }
-  return props.apiBaseUrl || getDefaultApiBaseUrl()
-}
-
-function getInitialAdminKey(): string {
-  if (typeof window !== 'undefined') {
-    const saved = localStorage.getItem('kura_ui_admin_key')
-    if (saved !== null) return saved
-  }
-  return props.adminKey || getDefaultAdminKey()
-}
-
 function getInitialServicesList(): string[] {
-  if (typeof window !== 'undefined') {
-    const saved = localStorage.getItem('kura_ui_services_list')
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved)
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed
-      } catch {}
+  const saved = readKanmonStorage('kura_ui_services_list')
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved)
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    } catch {
+      // ignore invalid JSON
     }
   }
   if (props.services) {
-    if (Array.isArray(props.services) && props.services.length > 0) {
-      return props.services.map((s) => String(s).trim()).filter(Boolean)
-    }
-    if (typeof props.services === 'string' && props.services.trim()) {
-      return props.services.split(',').map((s) => s.trim()).filter(Boolean)
-    }
+    const arr = Array.isArray(props.services)
+      ? props.services.map((s) => String(s).trim()).filter(Boolean)
+      : props.services.split(',').map((s) => s.trim()).filter(Boolean)
+    if (arr.length > 0) return arr
   }
   const defaultList = getDefaultServicesList()
-  if (props.serviceId && !defaultList.includes(props.serviceId)) {
-    return [props.serviceId, ...defaultList]
-  }
-  return defaultList
+  return props.serviceId && !defaultList.includes(props.serviceId)
+    ? [props.serviceId, ...defaultList]
+    : defaultList
 }
 
-function getInitialServiceId(servicesList: string[]): string {
-  if (typeof window !== 'undefined') {
-    const saved = localStorage.getItem('kura_ui_service_id')
-    if (saved && servicesList.includes(saved)) return saved
-  }
-  if (props.serviceId && servicesList.includes(props.serviceId)) {
-    return props.serviceId
-  }
-  return servicesList[0] || getDefaultServiceId()
-}
-
-// 登録サービス一覧 & 現在選択中のサービス ID
 const currentServicesList = ref<string[]>(getInitialServicesList())
-const currentServiceId = ref<string>(getInitialServiceId(currentServicesList.value))
-const selectedServiceId = ref<string>(currentServiceId.value)
+const alert = useKanmonAlert()
+const action = useKanmonAction(alert)
 
-// 接続 URL & 管理者キー (UI から動的変更可能)
-const currentApiBaseUrl = ref<string>(getInitialBaseUrl())
-const currentAdminKey = ref<string>(getInitialAdminKey())
-const defaultEnvBaseUrl = getDefaultApiBaseUrl()
+const client = new KuraApiClient()
 
-// API クライアント初期化
-const client = new KuraApiClient({
-  baseUrl: currentApiBaseUrl.value,
-  adminKey: currentAdminKey.value
-})
-
-watch(() => props.apiBaseUrl, (url) => {
-  if (typeof window !== 'undefined' && localStorage.getItem('kura_ui_api_base_url') === null) {
-    currentApiBaseUrl.value = url || getDefaultApiBaseUrl()
-    client.setBaseUrl(currentApiBaseUrl.value)
-  }
-})
-watch(() => props.adminKey, (key) => {
-  if (typeof window !== 'undefined' && localStorage.getItem('kura_ui_admin_key') === null) {
-    currentAdminKey.value = key || getDefaultAdminKey()
-    client.setAdminKey(currentAdminKey.value)
-  }
-})
-watch(() => props.serviceId, (svc) => {
-  if (typeof window !== 'undefined' && localStorage.getItem('kura_ui_service_id') === null) {
-    if (svc && !currentServicesList.value.includes(svc)) {
-      currentServicesList.value.unshift(svc)
+const connection = useKanmonConnection({
+  storagePrefix: 'kura_ui_',
+  fields: {
+    apiBaseUrl: {
+      storageKey: 'api_base_url',
+      prop: () => props.apiBaseUrl,
+      defaultValue: getDefaultApiBaseUrl()
+    },
+    adminKey: {
+      storageKey: 'admin_key',
+      prop: () => props.adminKey,
+      defaultValue: getDefaultAdminKey()
     }
-    currentServiceId.value = svc || currentServicesList.value[0] || getDefaultServiceId()
-    selectedServiceId.value = currentServiceId.value
+  },
+  async onApply(vals) {
+    client.setBaseUrl(vals.apiBaseUrl)
+    client.setAdminKey(vals.adminKey)
+    await fetchAllData()
+  },
+  async onTest(vals) {
+    const temp = new KuraApiClient({ baseUrl: vals.apiBaseUrl, adminKey: vals.adminKey })
+    const health = await temp.getHealth()
+    return { ok: true, message: `接続成功 (Status: ${health.status ?? 'ok'}, DB: ${health.database ?? 'ok'})` }
   }
 })
 
-// サービス切り替え
-function selectService(serviceId: string) {
-  if (!serviceId) return
-  currentServiceId.value = serviceId
-  selectedServiceId.value = serviceId
-  serviceFilter.value = serviceId
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('kura_ui_service_id', serviceId)
+client.setBaseUrl(connection.values.apiBaseUrl)
+client.setAdminKey(connection.values.adminKey)
+
+const connectionFields = computed<KanmonConnectionField[]>(() => [
+  {
+    key: 'apiBaseUrl',
+    label: 'API Base URL',
+    placeholder: getDefaultApiBaseUrl() || '例: http://localhost:8080 (空で同一オリジン)',
+    description: '空文字の場合は同一オリジン / リバースプロキシ経由で接続します。'
+  },
+  {
+    key: 'adminKey',
+    label: 'Admin API Key',
+    type: 'password',
+    placeholder: 'X-Admin-API-Key / Bearer トークン',
+    hint: connection.values.adminKey ? '設定済' : '未設定'
   }
-  showAlert(`表示対象サービスを「${serviceId}」に切り替えました。`, 'success')
-  fetchAllData()
-}
+])
 
-// 設定モーダル状態管理 (API Base URL & Admin API Key)
-const showSettingsModal = ref(false)
-const settingsForm = ref({
-  apiBaseUrl: '',
-  adminKey: ''
-})
-const isTesting = ref(false)
-const testResult = ref<{ success: boolean; message: string; latencyMs?: number } | null>(null)
+const parsedTenants = computed<TenantOption[]>(() => parseTenantsJson(props.tenantsJson))
 
-function openSettingsModal() {
-  settingsForm.value = {
-    apiBaseUrl: currentApiBaseUrl.value,
-    adminKey: currentAdminKey.value
-  }
-  testResult.value = null
-  showSettingsModal.value = true
-}
-
-async function testConnection() {
-  isTesting.value = true
-  testResult.value = null
-  const tempClient = new KuraApiClient({
-    baseUrl: settingsForm.value.apiBaseUrl.trim(),
-    adminKey: settingsForm.value.adminKey.trim()
-  })
-  const start = performance.now()
-  try {
-    const health = await tempClient.getHealth()
-    const latency = Math.round(performance.now() - start)
-    testResult.value = {
-      success: true,
-      message: `接続成功 (Status: ${health.status}, DB: ${health.database || 'ok'})`,
-      latencyMs: latency
-    }
-  } catch (err: any) {
-    testResult.value = {
-      success: false,
-      message: err.message || '接続に失敗しました'
-    }
-  } finally {
-    isTesting.value = false
-  }
-}
-
-function saveSettings() {
-  currentApiBaseUrl.value = settingsForm.value.apiBaseUrl.trim()
-  currentAdminKey.value = settingsForm.value.adminKey.trim()
-
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('kura_ui_api_base_url', currentApiBaseUrl.value)
-    localStorage.setItem('kura_ui_admin_key', currentAdminKey.value)
-  }
-
-  client.setBaseUrl(currentApiBaseUrl.value)
-  client.setAdminKey(currentAdminKey.value)
-  showSettingsModal.value = false
-  showAlert('接続先エンドポイント設定を更新しました。データを再同期します。', 'success')
-  fetchAllData()
-}
-
-function resetSettings() {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem('kura_ui_api_base_url')
-    localStorage.removeItem('kura_ui_admin_key')
-  }
-
-  currentApiBaseUrl.value = props.apiBaseUrl || getDefaultApiBaseUrl()
-  currentAdminKey.value = props.adminKey || getDefaultAdminKey()
-
-  client.setBaseUrl(currentApiBaseUrl.value)
-  client.setAdminKey(currentAdminKey.value)
-  showSettingsModal.value = false
-  showAlert('設定を初期値に戻しました。', 'success')
-  fetchAllData()
-}
-
-// テナントリストパース
-const parsedTenants = computed<TenantOption[]>(() => {
-  if (Array.isArray(props.tenantsJson)) {
-    return props.tenantsJson
-  }
-  if (typeof props.tenantsJson === 'string' && props.tenantsJson.trim()) {
-    try {
-      return JSON.parse(props.tenantsJson)
-    } catch {
-      return []
-    }
-  }
-  return []
-})
-
-// 状態管理
 const tenantUsages = ref<TenantLlmUsage[]>([])
-const selectedTenant = ref<TenantLlmUsage | null>(null)
-const healthStatus = ref<HealthData>({ status: 'ready', database: 'connected' })
-const isLoading = ref(false)
-const alertMessage = ref('')
-const alertType = ref<'success' | 'error'>('success')
+const serviceReportsMap = ref<Record<string, ServiceMonthlyReport>>({})
+const activeTab = ref('usage')
 
-const activeTab = ref<string>('usage')
+const notifications = ref<AdminNotification[]>([])
+const notificationLimit = ref(20)
+const isLoadingNotifications = ref(false)
+const runningJob = ref<AdminJobName | null>(null)
+
+const alertNotificationsCount = computed(() =>
+  notifications.value.filter((n) => n.is_alert || n.type === 'alert').length
+)
+
 const consoleTabs = computed(() => [
   { id: 'usage', label: 'クォータ & 消費一覧', icon: Users },
   {
@@ -286,34 +178,49 @@ const consoleTabs = computed(() => [
   },
   { id: 'system', label: 'システム仕様 & ルーティング', icon: Sliders }
 ])
-const serviceReportsMap = ref<Record<string, ServiceMonthlyReport>>({})
 
-// 課金タイプ正規化・表示ヘルパー
-function normalizeBillingType(type?: string): 'capped' | 'pay_as_you_go' {
-  return type === 'capped' ? 'capped' : 'pay_as_you_go'
-}
+const systemFeatures: KanmonFeatureItem[] = [
+  {
+    title: 'マルチプロトコル LLM プロキシ',
+    description: 'OpenAI 互換 (/v1/chat/completions, /v1/embeddings)、Anthropic Messages (/v1/messages)、Realtime WebSocket に対応し、テナント別のリアルタイムトークン計測とコスト換算を行います。',
+    icon: Layers,
+    accent: 'indigo'
+  },
+  {
+    title: '2階層クレジット制御 & アトミック集計',
+    description: 'サービス全体の総上限（親枠）とテナント個別上限（子枠）の2段階でクォータを制御。DynamoDB / Cosmos DB / Firestore / SQLite / Valkey の各バックエンドで高並列安全なアトミック集計を実施します。',
+    icon: Zap,
+    accent: 'cyan'
+  },
+  {
+    title: 'ストリーミング & ライフサイクル運用',
+    description: 'SSE ストリーミングのチャンク単位トークン計測に加え、解約時のテナント・サービス物理削除 API、カウンタ即時補正バッチ、アプリ内通知による運用自動化を備えています。',
+    icon: Server,
+    accent: 'emerald'
+  }
+]
 
-function formatBillingTypeLabel(type?: string): string {
-  return type === 'capped' ? 'Capped' : 'Pay As You Go'
-}
+const tableColumns: KanmonTableColumn[] = [
+  { key: 'service_id', label: 'サービス ID' },
+  { key: 'tenant', label: '対象 / テナント' },
+  { key: 'scope', label: '種別' },
+  { key: 'billing_type', label: '課金プラン' },
+  { key: 'limit', label: 'クォータ上限 (USD)', align: 'right', mono: true },
+  { key: 'tokens', label: '総トークン数', align: 'right', mono: true },
+  { key: 'cost', label: '当月推計コスト', align: 'right', mono: true },
+  { key: 'status', label: '状態', align: 'center' },
+  { key: 'actions', label: '操作', align: 'right' }
+]
 
-// 物理削除確認モーダル状態管理
-const showDeleteModal = ref(false)
 const deleteTarget = ref<TenantLlmUsage | null>(null)
 const isDeleting = ref(false)
-
-function openDeleteModal(item: TenantLlmUsage) {
-  deleteTarget.value = item
-  showDeleteModal.value = true
-}
 
 async function confirmDelete() {
   const target = deleteTarget.value
   if (!target) return
-
   const svc = target.service_id || ''
   if (!svc) {
-    showAlert('削除対象のサービスIDが不明です。', 'error')
+    alert.error('削除対象のサービスIDが不明です。')
     return
   }
 
@@ -322,46 +229,29 @@ async function confirmDelete() {
     if (target.is_service_level) {
       await client.deleteService(svc)
       currentServicesList.value = currentServicesList.value.filter((s) => s !== svc)
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
-      }
-      if (serviceFilter.value === svc) {
-        serviceFilter.value = 'all'
-      }
-      showAlert(`サービス「${svc}」および配下テナントの全データを物理削除しました。`, 'success')
+      writeKanmonStorage('kura_ui_services_list', JSON.stringify(currentServicesList.value))
+      if (serviceFilter.value === svc) serviceFilter.value = 'all'
+      alert.success(`サービス「${svc}」および配下テナントの全データを物理削除しました。`)
     } else {
       await client.deleteTenant(svc, target.tenant_id)
-      showAlert(`テナント「${target.tenant_id}」（サービス: ${svc}）の全データを物理削除しました。`, 'success')
+      alert.success(`テナント「${target.tenant_id}」（サービス: ${svc}）の全データを物理削除しました。`)
     }
-    showDeleteModal.value = false
+    if (expandedRowKey.value === getRowKey(target)) expandedRowKey.value = null
     deleteTarget.value = null
-    if (expandedRowKey.value === getRowKey(target)) {
-      expandedRowKey.value = null
-    }
     await fetchAllData()
-  } catch (err: any) {
-    showAlert(`削除に失敗しました: ${err.message}`, 'error')
+  } catch (err: unknown) {
+    alert.error(`削除に失敗しました: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     isDeleting.value = false
   }
 }
 
-// アプリ内通知 & バッチジョブ手動実行状態管理
-const notifications = ref<AdminNotification[]>([])
-const notificationLimit = ref(20)
-const isLoadingNotifications = ref(false)
-const runningJob = ref<AdminJobName | null>(null)
-
-const alertNotificationsCount = computed(() =>
-  notifications.value.filter((n) => n.is_alert || n.type === 'alert').length
-)
-
 async function fetchNotifications() {
   isLoadingNotifications.value = true
   try {
     notifications.value = await client.listNotifications(notificationLimit.value)
-  } catch (err: any) {
-    showAlert(`通知一覧の取得に失敗しました: ${err.message}`, 'error')
+  } catch (err: unknown) {
+    alert.error(`通知一覧の取得に失敗しました: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     isLoadingNotifications.value = false
   }
@@ -380,35 +270,28 @@ async function triggerAdminJob(jobName: AdminJobName) {
     const res = jobName === 'reconcile'
       ? await client.reconcileCounters()
       : await client.runAdminJob(jobName)
-    showAlert(`${adminJobLabels[jobName]}が完了しました: ${res.message || res.status}`, 'success')
+    alert.success(`${adminJobLabels[jobName]}が完了しました: ${res.message || res.status}`)
     await Promise.all([
       client.listNotifications(notificationLimit.value).then((list) => {
         notifications.value = list
       }).catch(() => {}),
       fetchAllData()
     ])
-  } catch (err: any) {
-    showAlert(`${adminJobLabels[jobName]}に失敗しました: ${err.message}`, 'error')
+  } catch (err: unknown) {
+    alert.error(`${adminJobLabels[jobName]}に失敗しました: ${err instanceof Error ? err.message : String(err)}`)
   } finally {
     runningJob.value = null
   }
 }
 
-// フィルタ & ページネーション状態
 function getRecentMonthsJST(count = 12): string[] {
-  const now = new Date()
-  const jstMs = now.getTime() + 9 * 60 * 60 * 1000
-  const jstDate = new Date(jstMs)
+  const jstDate = new Date(Date.now() + 9 * 60 * 60 * 1000)
   const baseYear = jstDate.getUTCFullYear()
-  const baseMonth = jstDate.getUTCMonth() // 0-indexed
-  const months: string[] = []
-  for (let i = 0; i < count; i++) {
+  const baseMonth = jstDate.getUTCMonth()
+  return Array.from({ length: count }, (_, i) => {
     const d = new Date(Date.UTC(baseYear, baseMonth - i, 1))
-    const yyyy = d.getUTCFullYear()
-    const mm = String(d.getUTCMonth() + 1).padStart(2, '0')
-    months.push(`${yyyy}-${mm}`)
-  }
-  return months
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+  })
 }
 
 const monthOptions = getRecentMonthsJST(12)
@@ -417,9 +300,7 @@ const serviceFilter = ref<string>('all')
 const scopeFilter = ref<'all' | 'service' | 'tenant'>('all')
 const currentPage = ref(1)
 const pageSize = ref(10)
-const pageSizeOptions = [10, 20, 50]
 
-// 行展開状態 (アコーディオン)
 const expandedRowKey = ref<string | null>(null)
 function getRowKey(item: TenantLlmUsage): string {
   return item.is_service_level
@@ -430,44 +311,133 @@ function toggleRow(key: string) {
   expandedRowKey.value = expandedRowKey.value === key ? null : key
 }
 
-// 統一クォータ・上限設定モーダル
 const showQuotaModal = ref(false)
 const quotaModalMode = ref<'edit_service' | 'edit_tenant' | 'create'>('create')
-const newQuotaScope = ref<'service' | 'tenant'>('service')
 const isCustomService = ref(false)
-const quotaForm = ref({
+const quotaForm = ref<Record<string, any>>({
+  scope: 'service',
   service_id: '',
   tenant_id: '',
   cost_limit: 0,
   billing_type: 'capped'
 })
 
-function openQuotaModal(item?: TenantLlmUsage) {
-  if (item) {
-    isCustomService.value = false
-    if (item.is_service_level) {
-      quotaModalMode.value = 'edit_service'
-      quotaForm.value = {
-        service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
-        tenant_id: '',
-        cost_limit: item.service_cost_limit_usd || 0,
-        billing_type: normalizeBillingType(item.billing_type)
-      }
-    } else {
-      quotaModalMode.value = 'edit_tenant'
-      quotaForm.value = {
-        service_id: item.service_id || (currentServicesList.value[0] || 'itcp-service'),
-        tenant_id: item.tenant_id,
-        cost_limit: item.service_cost_limit_usd || 0,
-        billing_type: normalizeBillingType(item.billing_type)
+const quotaModalTitle = computed(() =>
+  quotaModalMode.value === 'edit_service'
+    ? '親枠（サービス全体）上限設定'
+    : quotaModalMode.value === 'edit_tenant'
+      ? 'テナント個別枠 上限設定'
+      : 'クォータ・上限設定の登録'
+)
+
+const quotaModalSubtitle = computed(() =>
+  quotaModalMode.value === 'edit_service'
+    ? 'サービス配下全体の共通総上限クレジットを更新します'
+    : quotaModalMode.value === 'edit_tenant'
+      ? `テナント「${quotaForm.value.tenant_id}」の個別クレジット枠を更新します`
+      : '親枠または個別テナント枠を新たに登録・設定します'
+)
+
+const quotaFormFields = computed<KanmonFormFieldSchema[]>(() => [
+  {
+    key: 'scope',
+    label: '登録種別 (スコープ)',
+    type: 'segment',
+    required: true,
+    options: [
+      { value: 'service', label: '親枠 (サービス全体)' },
+      { value: 'tenant', label: '個別枠 (テナント)' }
+    ],
+    description: quotaForm.value.scope === 'service'
+      ? 'サービス配下の全テナントに適用される総上限（親枠）を設定します。'
+      : '特定テナントに適用される個別上限（子枠）を設定します。',
+    visible: () => quotaModalMode.value === 'create'
+  },
+  {
+    key: 'service_id',
+    label: '対象サービス (Service ID)',
+    type: quotaModalMode.value !== 'create' ? 'readonly' : isCustomService.value ? 'text' : 'select',
+    required: true,
+    readonlyBadge: '※固定（変更不可）',
+    readonlyTone: 'indigo',
+    placeholder: '例: notification-service, auth-service, order-api',
+    description: quotaModalMode.value === 'create' && isCustomService.value
+      ? '※ 未登録の新しいサービス識別子を事前登録します。保存後に管理対象サービスへ自動追加されます。'
+      : undefined,
+    options: [
+      ...currentServicesList.value.map((s) => ({ value: s, label: s })),
+      { value: '__new__', label: '＋ 新しいサービスIDを直接入力...' }
+    ],
+    labelAction: quotaModalMode.value === 'create'
+      ? {
+          label: isCustomService.value ? '← 登録済み一覧から選択' : '＋ 新規サービスIDを入力',
+          onClick: (vals) => {
+            isCustomService.value = !isCustomService.value
+            vals.service_id = isCustomService.value ? '' : (currentServicesList.value[0] || getDefaultServiceId())
+          }
+        }
+      : undefined,
+    onChange: (val, vals) => {
+      if (val === '__new__') {
+        isCustomService.value = true
+        vals.service_id = ''
       }
     }
-  } else {
-    isCustomService.value = false
-    quotaModalMode.value = 'create'
-    newQuotaScope.value = scopeFilter.value === 'tenant' ? 'tenant' : 'service'
+  },
+  {
+    key: 'tenant_id',
+    label: '対象テナント (Tenant ID)',
+    type:
+      quotaModalMode.value === 'edit_service' ||
+      (quotaModalMode.value === 'create' && quotaForm.value.scope === 'service') ||
+      quotaModalMode.value === 'edit_tenant'
+        ? 'readonly'
+        : 'text',
+    required: quotaModalMode.value === 'create' && quotaForm.value.scope === 'tenant',
+    readonlyDisplay:
+      quotaModalMode.value === 'edit_tenant' ? quotaForm.value.tenant_id : 'サービス全体（親枠）',
+    readonlyBadge:
+      quotaModalMode.value === 'edit_tenant' ? '※固定（変更不可）' : 'テナント指定なし',
+    readonlyTone: quotaModalMode.value === 'edit_tenant' ? 'cyan' : 'indigo',
+    placeholder: '例: tenant-a, tenant-finance, tenant-marketing',
+    description: quotaModalMode.value === 'create' && quotaForm.value.scope === 'tenant'
+      ? '個別上限を設定するテナントの識別子を入力してください。'
+      : undefined
+  },
+  {
+    key: 'cost_limit',
+    label: '月次コスト上限 (USD, 0 = 無制限)',
+    type: 'number',
+    min: 0,
+    step: '0.01'
+  },
+  {
+    key: 'billing_type',
+    label: '課金モード',
+    type: 'select',
+    options: [
+      { value: 'capped', label: 'Capped (上限到達時に 429 遮断)' },
+      { value: 'pay_as_you_go', label: 'Pay As You Go (従量課金)' }
+    ]
+  }
+])
+
+function openQuotaModal(item?: TenantLlmUsage) {
+  isCustomService.value = false
+  if (item) {
+    quotaModalMode.value = item.is_service_level ? 'edit_service' : 'edit_tenant'
     quotaForm.value = {
-      service_id: serviceFilter.value !== 'all' ? serviceFilter.value : (currentServicesList.value[0] || 'itcp-service'),
+      scope: item.is_service_level ? 'service' : 'tenant',
+      service_id: item.service_id || (currentServicesList.value[0] || getDefaultServiceId()),
+      tenant_id: item.is_service_level ? '' : item.tenant_id,
+      cost_limit: item.service_cost_limit_usd || 0,
+      billing_type: item.billing_type === 'capped' ? 'capped' : 'pay_as_you_go'
+    }
+  } else {
+    quotaModalMode.value = 'create'
+    quotaForm.value = {
+      scope: scopeFilter.value === 'tenant' ? 'tenant' : 'service',
+      service_id: serviceFilter.value !== 'all' ? serviceFilter.value : (currentServicesList.value[0] || getDefaultServiceId()),
       tenant_id: '',
       cost_limit: 500,
       billing_type: 'capped'
@@ -477,273 +447,181 @@ function openQuotaModal(item?: TenantLlmUsage) {
 }
 
 async function submitUpdateQuota() {
-  const svc = quotaForm.value.service_id.trim()
+  const svc = String(quotaForm.value.service_id || '').trim()
   if (!svc) {
-    showAlert('サービスIDを指定してください。', 'error')
+    alert.error('サービスIDを指定してください。')
+    return
+  }
+  const isServiceLevel =
+    quotaModalMode.value === 'edit_service' ||
+    (quotaModalMode.value === 'create' && quotaForm.value.scope === 'service')
+  const tenant = isServiceLevel ? '' : String(quotaForm.value.tenant_id || '').trim()
+  if (!isServiceLevel && !tenant) {
+    alert.error('個別枠を設定する場合はテナントIDを入力してください。')
     return
   }
 
-  let isServiceLevel = false
-  let tenant = ''
-
-  if (quotaModalMode.value === 'edit_service') {
-    isServiceLevel = true
-    tenant = ''
-  } else if (quotaModalMode.value === 'edit_tenant') {
-    isServiceLevel = false
-    tenant = quotaForm.value.tenant_id.trim()
-  } else {
-    // 新規登録モード (create)
-    if (newQuotaScope.value === 'service') {
-      isServiceLevel = true
-      tenant = ''
-    } else {
-      isServiceLevel = false
-      tenant = quotaForm.value.tenant_id.trim()
-      if (!tenant) {
-        showAlert('個別枠を設定する場合はテナントIDを入力してください。', 'error')
-        return
+  await action.run(
+    async () => {
+      await client.updateLimits({
+        service_id: svc,
+        tenant_id: isServiceLevel ? undefined : tenant,
+        cost_limit: Number(quotaForm.value.cost_limit),
+        billing_type: quotaForm.value.billing_type
+      })
+      if (!currentServicesList.value.includes(svc)) {
+        currentServicesList.value.push(svc)
+        writeKanmonStorage('kura_ui_services_list', JSON.stringify(currentServicesList.value))
       }
+      showQuotaModal.value = false
+    },
+    {
+      successMessage: isServiceLevel
+        ? `サービス「${svc}」の親枠クレジット上限を更新しました。`
+        : `テナント「${tenant}」（サービス: ${svc}）の個別クレジット上限を更新しました。`,
+      errorPrefix: '上限更新に失敗しました',
+      onSuccess: () => fetchAllData()
     }
-  }
-
-  isLoading.value = true
-  try {
-    await client.updateLimits({
-      service_id: svc,
-      tenant_id: isServiceLevel ? undefined : tenant,
-      cost_limit: Number(quotaForm.value.cost_limit),
-      billing_type: quotaForm.value.billing_type
-    })
-
-    // 新規サービスIDなら登録サービス一覧に追加して永続化
-    if (!currentServicesList.value.includes(svc)) {
-      currentServicesList.value.push(svc)
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
-      }
-    }
-
-    if (isServiceLevel) {
-      showAlert(`サービス「${svc}」の親枠クレジット上限を更新しました。`, 'success')
-    } else {
-      showAlert(`テナント「${tenant}」（サービス: ${svc}）の個別クレジット上限を更新しました。`, 'success')
-    }
-    showQuotaModal.value = false
-    await fetchAllData()
-  } catch (err: any) {
-    showAlert(`上限更新に失敗しました: ${err.message}`, 'error')
-  } finally {
-    isLoading.value = false
-  }
+  )
 }
 
-// 算出メトリクス (全社全サービス横断)
-const activeTenantsCount = computed(() => {
-  return tenantUsages.value.filter((t) => !t.is_service_level).length
-})
-
+const activeTenantsCount = computed(() => tenantUsages.value.filter((t) => !t.is_service_level).length)
 const aggregateTotalTokens = computed(() =>
-  tenantUsages.value
-    .filter((item) => !item.is_service_level)
-    .reduce((sum, item) => sum + (item.total_tokens || 0), 0)
+  tenantUsages.value.filter((t) => !t.is_service_level).reduce((s, t) => s + (t.total_tokens || 0), 0)
 )
-
 const aggregateTotalCostUSD = computed(() =>
-  tenantUsages.value
-    .filter((item) => !item.is_service_level)
-    .reduce((sum, item) => sum + (item.service_total_cost_usd || 0), 0)
+  tenantUsages.value.filter((t) => !t.is_service_level).reduce((s, t) => s + (t.service_total_cost_usd || 0), 0)
+)
+const exceededTenantsCount = computed(() => tenantUsages.value.filter((t) => t.is_quota_exceeded).length)
+const totalServiceCostLimit = computed(() =>
+  Object.values(serviceReportsMap.value).reduce((sum, rep) => sum + (rep.cost_limit || 0), 0)
 )
 
-const exceededTenantsCount = computed(() =>
-  tenantUsages.value.filter((t) => t.is_quota_exceeded).length
+const consoleStats = computed<KanmonStatItem[]>(() => [
+  { label: '連携サービス & テナント', value: activeTenantsCount.value, unit: 'テナント', description: `対象サービス: ${currentServicesList.value.length} 件`, accent: 'indigo', icon: Users },
+  { label: '全社総消費トークン', value: aggregateTotalTokens.value.toLocaleString(), unit: 'tokens', description: 'Prompt & Completion 累計', accent: 'cyan', icon: Zap },
+  { label: '当月総推計コスト', value: formatUsd(aggregateTotalCostUSD.value), unit: 'USD', description: `親枠合算上限: ${totalServiceCostLimit.value > 0 ? formatUsd(totalServiceCostLimit.value, 2) : '無制限'}`, accent: 'emerald', icon: DollarSign },
+  { label: 'クォータ超過件数', value: exceededTenantsCount.value, unit: '社', description: '429 Rate Limit 発動中', accent: 'amber', icon: AlertTriangle }
+])
+
+const filteredTenantUsages = computed(() =>
+  tenantUsages.value.filter((t) => {
+    if (serviceFilter.value !== 'all' && t.service_id !== serviceFilter.value) return false
+    if (scopeFilter.value === 'service' && !t.is_service_level) return false
+    if (scopeFilter.value === 'tenant' && t.is_service_level) return false
+    return true
+  })
 )
-
-// 全サービス親枠上限の合算
-const totalServiceCostLimit = computed(() => {
-  return Object.values(serviceReportsMap.value).reduce((sum, rep) => sum + (rep.cost_limit || 0), 0)
-})
-
-// 一覧フィルタ (サービスID、枠種別)
-const filteredTenantUsages = computed(() => {
-  let list = tenantUsages.value
-  if (serviceFilter.value !== 'all') {
-    list = list.filter((t) => t.service_id === serviceFilter.value)
-  }
-  if (scopeFilter.value === 'service') {
-    list = list.filter((t) => t.is_service_level)
-  } else if (scopeFilter.value === 'tenant') {
-    list = list.filter((t) => !t.is_service_level)
-  }
-  return list
-})
-
-// ページネーション算出
-const totalFilteredCount = computed(() => filteredTenantUsages.value.length)
-const totalPages = computed(() => Math.max(1, Math.ceil(totalFilteredCount.value / pageSize.value)))
-const startIndex = computed(() => (currentPage.value - 1) * pageSize.value)
-const endIndex = computed(() => Math.min(startIndex.value + pageSize.value, totalFilteredCount.value))
 
 const paginatedTenantUsages = computed(() => {
-  return filteredTenantUsages.value.slice(startIndex.value, endIndex.value)
+  const start = (currentPage.value - 1) * pageSize.value
+  return filteredTenantUsages.value.slice(start, start + pageSize.value)
 })
 
 watch([serviceFilter, scopeFilter, pageSize], () => {
   currentPage.value = 1
 })
 
-function goToPage(page: number) {
-  if (page >= 1 && page <= totalPages.value) {
-    currentPage.value = page
-  }
-}
-
-function prevPage() {
-  if (currentPage.value > 1) {
-    currentPage.value--
-  }
-}
-
-function nextPage() {
-  if (currentPage.value < totalPages.value) {
-    currentPage.value++
-  }
-}
-
-function showAlert(msg: string, type: 'success' | 'error' = 'success') {
-  alertMessage.value = msg
-  alertType.value = type
-  if (type === 'success') {
-    setTimeout(() => {
-      if (alertMessage.value === msg) alertMessage.value = ''
-    }, 5000)
-  }
-}
-
-// データ読み込み (サーバーから全サービス一覧 & 全テナント一覧を動的取得して完全同期)
 async function fetchAllData() {
-  isLoading.value = true
-  try {
-    healthStatus.value = await client.checkHealth()
-
-    // 1. サーバーから登録済み全サービス一覧とアプリ内通知を並列取得
-    const [serverServices, serverNotifications] = await Promise.all([
-      client.listServices().catch(() => []),
-      client.listNotifications(notificationLimit.value).catch(() => [])
-    ])
-    notifications.value = serverNotifications
-    if (serverServices && serverServices.length > 0) {
-      const serverSvcIds = serverServices.map((s) => s.service_id)
-      for (const id of serverSvcIds) {
-        if (!currentServicesList.value.includes(id)) {
-          currentServicesList.value.push(id)
+  await action.run(
+    async () => {
+      await client.checkHealth()
+      const [serverServices, serverNotifications] = await Promise.all([
+        client.listServices().catch(() => []),
+        client.listNotifications(notificationLimit.value).catch(() => [])
+      ])
+      notifications.value = serverNotifications
+      if (serverServices.length > 0) {
+        for (const s of serverServices) {
+          if (!currentServicesList.value.includes(s.service_id)) {
+            currentServicesList.value.push(s.service_id)
+          }
         }
+        writeKanmonStorage('kura_ui_services_list', JSON.stringify(currentServicesList.value))
       }
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('kura_ui_services_list', JSON.stringify(currentServicesList.value))
-      }
-    }
 
-    const allResults: TenantLlmUsage[] = []
-    const reports: Record<string, ServiceMonthlyReport> = {}
+      const allResults: TenantLlmUsage[] = []
+      const reports: Record<string, ServiceMonthlyReport> = {}
 
-    // 2. 各サービスについて親枠レポートと配下テナント一覧を動的取得
-    await Promise.all(
-      currentServicesList.value.map(async (svc) => {
-        try {
-          const [rep, registeredTenants] = await Promise.all([
-            client.fetchServiceReport(svc, selectedMonth.value).catch(() => null),
-            client.listTenants(svc).catch(() => [])
-          ])
+      await Promise.all(
+        currentServicesList.value.map(async (svc) => {
+          try {
+            const [rep, registeredTenants] = await Promise.all([
+              client.fetchServiceReport(svc, selectedMonth.value).catch(() => null),
+              client.listTenants(svc).catch(() => [])
+            ])
+            if (rep) reports[svc] = rep
 
-          if (rep) {
-            reports[svc] = rep
-          }
-
-          // サービス全体親枠レコード
-          const costLimit = rep?.cost_limit || 0
-          const totalCost = rep?.total_cost_usd || 0
-          const isExceeded = costLimit > 0 && totalCost >= costLimit
-          allResults.push({
-            service_id: svc,
-            tenant_id: '',
-            tenant_name: `${svc} (全体親枠)`,
-            plan_id: 'service-root',
-            month: rep?.month || '',
-            billing_type: rep?.billing_type || 'capped',
-            service_cost_limit_usd: costLimit,
-            service_total_cost_usd: totalCost,
-            service_remaining_cost_usd: Math.max(0, costLimit - totalCost),
-            tenant_remaining_cost_usd: Math.max(0, costLimit - totalCost),
-            total_tokens: rep?.total_tokens || 0,
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            is_quota_exceeded: isExceeded,
-            is_service_level: true,
-            models: rep?.models
-          })
-
-          // テナント一覧の統合: サーバー登録テナント + レポート内の実績テナント + props
-          const tenantMap = new Map<string, string>()
-          const registeredTenantMap = new Map<string, TenantSummary>()
-          for (const t of registeredTenants) {
-            tenantMap.set(t.tenant_id, t.tenant_id)
-            registeredTenantMap.set(t.tenant_id, t)
-          }
-          if (rep?.tenants) {
-            for (const tId of Object.keys(rep.tenants)) {
-              if (tId) tenantMap.set(tId, tId)
-            }
-          }
-          for (const p of parsedTenants.value) {
-            if (p.id) tenantMap.set(p.id, p.name || p.id)
-          }
-
-          // テナント個別実績を取得し、登録済みテナント設定と月次レポート実績をマージ
-          const tenantOptions: TenantOption[] = Array.from(tenantMap.entries()).map(([id, name]) => ({
-            id,
-            name
-          }))
-
-          if (tenantOptions.length > 0) {
-            const list = await client.fetchAllTenantsUsage(tenantOptions, svc)
-            const merged = list.map((row) => {
-              const reg = registeredTenantMap.get(row.tenant_id)
-              const repTenant = rep?.tenants?.[row.tenant_id]
-              const costLimit = reg ? reg.cost_limit : row.service_cost_limit_usd
-              const billingType = reg?.billing_type || row.billing_type
-              const totalCost = row.service_total_cost_usd > 0
-                ? row.service_total_cost_usd
-                : (repTenant?.total_cost_usd || 0)
-              const totalTokens = row.total_tokens > 0
-                ? row.total_tokens
-                : (repTenant?.total_tokens || 0)
-              const remaining = costLimit > 0 ? Math.max(0, costLimit - totalCost) : -1
-              return {
-                ...row,
-                billing_type: billingType,
-                service_cost_limit_usd: costLimit,
-                service_total_cost_usd: totalCost,
-                service_remaining_cost_usd: remaining,
-                tenant_remaining_cost_usd: remaining,
-                total_tokens: totalTokens
-              }
+            const costLimit = rep?.cost_limit || 0
+            const totalCost = rep?.total_cost_usd || 0
+            allResults.push({
+              service_id: svc,
+              tenant_id: '',
+              tenant_name: `${svc} (全体親枠)`,
+              plan_id: 'service-root',
+              month: rep?.month || '',
+              billing_type: rep?.billing_type || 'capped',
+              service_cost_limit_usd: costLimit,
+              service_total_cost_usd: totalCost,
+              service_remaining_cost_usd: Math.max(0, costLimit - totalCost),
+              tenant_remaining_cost_usd: Math.max(0, costLimit - totalCost),
+              total_tokens: rep?.total_tokens || 0,
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              is_quota_exceeded: costLimit > 0 && totalCost >= costLimit,
+              is_service_level: true,
+              models: rep?.models
             })
-            allResults.push(...merged)
-          }
-        } catch (e) {
-          console.error(`Fetch data for service ${svc} failed:`, e)
-        }
-      })
-    )
 
-    serviceReportsMap.value = reports
-    tenantUsages.value = allResults
-  } catch (err: any) {
-    showAlert(`データ取得に失敗しました: ${err.message}`, 'error')
-  } finally {
-    isLoading.value = false
-  }
+            const tenantMap = new Map<string, string>()
+            const registeredTenantMap = new Map<string, TenantSummary>()
+            for (const t of registeredTenants) {
+              tenantMap.set(t.tenant_id, t.tenant_id)
+              registeredTenantMap.set(t.tenant_id, t)
+            }
+            if (rep?.tenants) {
+              for (const tId of Object.keys(rep.tenants)) {
+                if (tId) tenantMap.set(tId, tId)
+              }
+            }
+            for (const p of parsedTenants.value) {
+              if (p.id) tenantMap.set(p.id, p.name || p.id)
+            }
+
+            const tenantOptions: TenantOption[] = Array.from(tenantMap.entries()).map(([id, name]) => ({ id, name }))
+            if (tenantOptions.length > 0) {
+              const list = await client.fetchAllTenantsUsage(tenantOptions, svc)
+              allResults.push(
+                ...list.map((row) => {
+                  const reg = registeredTenantMap.get(row.tenant_id)
+                  const repTenant = rep?.tenants?.[row.tenant_id]
+                  const tLimit = reg ? reg.cost_limit : row.service_cost_limit_usd
+                  const tCost = row.service_total_cost_usd > 0 ? row.service_total_cost_usd : (repTenant?.total_cost_usd || 0)
+                  const tTokens = row.total_tokens > 0 ? row.total_tokens : (repTenant?.total_tokens || 0)
+                  const remaining = tLimit > 0 ? Math.max(0, tLimit - tCost) : -1
+                  return {
+                    ...row,
+                    billing_type: reg?.billing_type || row.billing_type,
+                    service_cost_limit_usd: tLimit,
+                    service_total_cost_usd: tCost,
+                    service_remaining_cost_usd: remaining,
+                    tenant_remaining_cost_usd: remaining,
+                    total_tokens: tTokens
+                  }
+                })
+              )
+            }
+          } catch (e) {
+            console.error(`Fetch data for service ${svc} failed:`, e)
+          }
+        })
+      )
+
+      serviceReportsMap.value = reports
+      tenantUsages.value = allResults
+    },
+    { errorPrefix: 'データ取得に失敗しました', retryable: true }
+  )
 }
 
 onMounted(() => {
@@ -752,408 +630,169 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="kura-root min-h-[600px] w-full bg-slate-950 text-slate-100 p-4 sm:p-6 lg:p-8 font-sans antialiased space-y-8 rounded-2xl border border-slate-800/80 shadow-2xl">
-    
-    <!-- ページヘッダー -->
-    <div v-if="!embedded" class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
-      <div class="flex items-center gap-3">
-        <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 inset-shadow-sm">
-          <Cpu class="w-6 h-6" />
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">{{ heading }}</h1>
-            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800/60 flex items-center gap-1">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span>Kura Connected</span>
-            </span>
-          </div>
-          <p class="text-xs sm:text-sm text-slate-400 mt-1">
-            全テナント横断のトークン消費計測 (KuraUsage)・推計コスト・月次クォータ監視
-          </p>
-        </div>
-      </div>
+  <KanmonConsoleShell
+    v-model:active-tab="activeTab"
+    :title="heading"
+    subtitle="全テナント横断のトークン消費計測 (KuraUsage)・推計コスト・月次クォータ監視"
+    badge="Kura Connected"
+    badge-tone="emerald"
+    badge-pulse
+    accent="indigo"
+    :embedded="embedded"
+    :loading="action.isLoading.value"
+    :tabs="consoleTabs"
+    :stats="consoleStats"
+    :alert="alert.alert.value"
+    :connection="connection"
+    :connection-fields="connectionFields"
+    connection-title="Kura 接続先設定"
+    connection-subtitle="API Base URL と管理者キーを設定します"
+    @refresh="fetchAllData"
+    @dismiss-alert="alert.clear"
+    @retry-alert="fetchAllData"
+    @connection-saved="alert.success('接続先設定を更新しました。')"
+    @connection-reset="alert.success('設定を初期値に戻しました。')"
+  >
+    <template #icon><Cpu class="w-6 h-6" /></template>
 
-      <div class="flex items-center gap-2.5">
-        <!-- 接続先設定ボタン -->
-        <button
-          @click="openSettingsModal"
-          class="group px-3 py-2 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-indigo-500/50 rounded-xl flex items-center gap-2 transition-all cursor-pointer shadow-sm text-xs"
-          title="接続エンドポイント設定"
-        >
-          <Server class="w-3.5 h-3.5 text-indigo-400 group-hover:scale-110 transition-transform" />
-          <span class="text-slate-400 font-mono text-[11px] max-w-[140px] truncate">
-            {{ currentApiBaseUrl || '(同一ホスト/プロキシ)' }}
-          </span>
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-          <Settings class="w-3.5 h-3.5 text-slate-400 group-hover:rotate-45 transition-transform" />
-        </button>
-
-        <button
-          @click="fetchAllData()"
-          :disabled="isLoading"
-          class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-indigo-600/30 transition-all active:scale-95 cursor-pointer"
-        >
-          <RefreshCw class="w-4 h-4" :class="{ 'animate-spin': isLoading }" />
-          <span>再読み込み</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- アラートメッセージ通知 -->
-    <KanmonAlert
-      v-if="alertMessage"
-      :variant="alertType"
-      dismissible
-      @dismiss="alertMessage = ''"
-    >
-      <template #icon>
-        <CheckCircle2 v-if="alertType === 'success'" class="w-5 h-5 text-emerald-400 shrink-0" />
-        <AlertTriangle v-else class="w-5 h-5 text-rose-400 shrink-0" />
-      </template>
-      {{ alertMessage }}
-    </KanmonAlert>
-
-    <!-- 4大メトリクスカード -->
-    <!-- 4大メトリクスカード (全サービス合算) -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <KanmonStatCard
-        label="連携サービス &amp; テナント"
-        :value="activeTenantsCount"
-        unit="テナント"
-        :description="`対象サービス: ${currentServicesList.length} 件`"
-        accent="indigo"
-      >
-        <template #icon><Users class="w-4 h-4" /></template>
-      </KanmonStatCard>
-
-      <KanmonStatCard
-        label="全社総消費トークン"
-        :value="aggregateTotalTokens.toLocaleString()"
-        unit="tokens"
-        description="Prompt &amp; Completion 累計"
-        accent="cyan"
-      >
-        <template #icon><Zap class="w-4 h-4" /></template>
-      </KanmonStatCard>
-
-      <KanmonStatCard
-        label="当月総推計コスト"
-        :value="`$${aggregateTotalCostUSD.toFixed(4)}`"
-        unit="USD"
-        :description="`親枠合算上限: ${totalServiceCostLimit > 0 ? `$${totalServiceCostLimit.toFixed(2)}` : '無制限'}`"
-        accent="emerald"
-      >
-        <template #icon><DollarSign class="w-4 h-4" /></template>
-      </KanmonStatCard>
-
-      <KanmonStatCard
-        label="クォータ超過件数"
-        :value="exceededTenantsCount"
-        unit="社"
-        description="429 Rate Limit 発動中"
-        accent="amber"
-      >
-        <template #icon><AlertTriangle class="w-4 h-4" /></template>
-      </KanmonStatCard>
-    </div>
-
-    <!-- タブ切り替え -->
-    <KanmonTabs v-model="activeTab" :tabs="consoleTabs" accent="indigo" />
-
-    <!-- ─── タブ 1: クォータ & 消費一覧 ──────────────────────────────────── -->
-    <div v-if="activeTab === 'usage'" class="space-y-6">
-      
-      <!-- フィルタバー (サービスID絞り込み、枠種別、状態、上限設定追加) -->
-      <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800">
-        <!-- 左側: サービスID絞り込み & 枠種別 -->
-        <div class="flex flex-wrap items-center gap-3 w-full lg:w-auto">
-          <div class="flex items-center gap-2 text-xs font-bold text-slate-300 shrink-0">
-            <Layers class="w-4 h-4 text-indigo-400" />
-            <span>サービス:</span>
-          </div>
-          <select
-            id="kura-service-filter"
-            name="serviceFilter"
-            v-model="serviceFilter"
-            class="bg-slate-950 border border-slate-700 hover:border-indigo-500 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-sm"
-          >
+    <div v-if="activeTab === 'usage'" class="space-y-4">
+      <KanmonFilterBar>
+        <div class="flex items-center gap-2 text-xs text-slate-300">
+          <Layers class="w-4 h-4 text-indigo-400" />
+          <KanmonSelect id="kura-service-filter" v-model="serviceFilter" size="small" class="w-auto">
             <option value="all">すべてのサービス (全 {{ tenantUsages.length }} 件)</option>
-            <option v-for="svc in currentServicesList" :key="svc" :value="svc">
-              {{ svc }}
-            </option>
-          </select>
-
-          <span class="hidden sm:inline text-slate-700">|</span>
-
-          <!-- 対象月フィルタ -->
-          <div class="flex items-center gap-1.5 text-xs">
-            <label for="kura-month-filter" class="text-slate-400 font-semibold text-[11px]">対象月:</label>
-            <select
-              id="kura-month-filter"
-              name="selectedMonth"
-              v-model="selectedMonth"
-              @change="fetchAllData()"
-              class="bg-slate-950 border border-slate-700 hover:border-indigo-500 rounded-xl px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500 cursor-pointer shadow-sm"
-            >
-              <option v-for="(m, idx) in monthOptions" :key="m" :value="m">
-                {{ idx === 0 ? `${m} (当月)` : m }}
-              </option>
-            </select>
-          </div>
-
-          <span class="hidden sm:inline text-slate-700">|</span>
-
-          <!-- 枠種別フィルタ -->
-          <div class="flex items-center gap-1.5 text-xs">
-            <span class="text-slate-400 font-semibold text-[11px]">種別:</span>
-            <div class="flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800">
-              <button
-                v-for="s in [
-                  { key: 'all', label: 'すべて' },
-                  { key: 'service', label: '親枠 (サービス)' },
-                  { key: 'tenant', label: '個別枠 (テナント)' }
-                ]"
-                :key="s.key"
-                @click="scopeFilter = s.key as any"
-                class="px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                :class="scopeFilter === s.key
-                  ? 'bg-indigo-600 text-white font-bold shadow-sm'
-                  : 'text-slate-400 hover:text-slate-200'"
-              >
-                {{ s.label }}
-              </button>
-            </div>
-          </div>
+            <option v-for="svc in currentServicesList" :key="svc" :value="svc">{{ svc }}</option>
+          </KanmonSelect>
         </div>
 
-        <!-- 右側: クォータ上限設定ボタン -->
-        <div class="flex items-center gap-2.5 w-full lg:w-auto justify-end">
-          <button
-            @click="openQuotaModal()"
-            class="px-3.5 py-1.5 rounded-xl text-xs font-bold border border-indigo-600 bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 cursor-pointer transition-all shadow-md shadow-indigo-600/30 shrink-0"
-            title="サービス全体（親枠）またはテナント個別の上限を設定"
+        <KanmonSelect
+          id="kura-month-filter"
+          v-model="selectedMonth"
+          size="small"
+          class="w-auto"
+          @change="fetchAllData"
+        >
+          <option v-for="(m, idx) in monthOptions" :key="m" :value="m">
+            {{ idx === 0 ? `${m} (当月)` : m }}
+          </option>
+        </KanmonSelect>
+
+        <div class="inline-flex items-center gap-1 bg-slate-950 p-0.5 rounded-xl border border-slate-800">
+          <KanmonButton
+            v-for="s in [
+              { key: 'all', label: 'すべて' },
+              { key: 'service', label: '親枠' },
+              { key: 'tenant', label: '個別枠' }
+            ]"
+            :key="s.key"
+            size="small"
+            :variant="scopeFilter === s.key ? 'primary' : 'quiet'"
+            @click="scopeFilter = s.key as any"
           >
+            {{ s.label }}
+          </KanmonButton>
+        </div>
+
+        <template #actions>
+          <KanmonButton variant="primary" size="small" @click="openQuotaModal()">
             <Plus class="w-3.5 h-3.5" />
             <span>クォータ・上限設定</span>
-          </button>
-        </div>
-      </div>
+          </KanmonButton>
+        </template>
+      </KanmonFilterBar>
 
-      <!-- フル幅: クォータ & 利用実績一覧テーブル -->
-      <KanmonPanel padding="none" overflow="hidden" class="flex flex-col justify-between">
-        <div>
-          <div class="p-4 border-b border-slate-800 flex items-center justify-between">
-            <div class="flex items-center gap-2.5">
-              <Users class="w-4 h-4 text-indigo-400" />
-              <h2 class="text-sm font-bold text-white">クォータ設定 &amp; 利用実績一覧</h2>
-              <span class="text-[11px] text-slate-500">（行をクリックすると詳細内訳を展開します）</span>
-            </div>
-            <span class="text-xs text-slate-400 font-medium">該当: <span class="text-indigo-400 font-mono font-bold">{{ totalFilteredCount }}</span> 件</span>
-          </div>
+      <KanmonDataTable
+        title="クォータ設定 & 利用実績一覧"
+        subtitle="行をクリックすると詳細内訳を展開します"
+        :count="filteredTenantUsages.length"
+        :columns="tableColumns"
+        :rows="paginatedTenantUsages"
+        :row-key="getRowKey"
+        empty-message="該当するレコードは見つかりませんでした。"
+        expandable
+        :expanded-key="expandedRowKey"
+        @toggle-expand="(key) => toggleRow(key)"
+      >
+        <template #icon><Users class="w-4 h-4 text-indigo-400" /></template>
 
-          <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr class="border-b border-slate-800 bg-slate-950/60 text-slate-400 font-semibold text-[11px] uppercase tracking-wider">
-                  <th class="py-3 px-4 w-10"></th>
-                  <th class="py-3 px-4">サービス ID</th>
-                  <th class="py-3 px-4">対象 / テナント</th>
-                  <th class="py-3 px-3">種別</th>
-                  <th class="py-3 px-3">課金プラン</th>
-                  <th class="py-3 px-4 font-mono text-right">クォータ上限 (USD)</th>
-                  <th class="py-3 px-4 font-mono text-right">総トークン数</th>
-                  <th class="py-3 px-4 font-mono text-right">当月推計コスト</th>
-                  <th class="py-3 px-3 text-center">状態</th>
-                  <th class="py-3 px-4 text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-800/60 text-slate-200">
-                <template v-for="t in paginatedTenantUsages" :key="getRowKey(t)">
-                  <!-- メインデータ行 -->
-                  <tr
-                    @click="toggleRow(getRowKey(t))"
-                    class="hover:bg-slate-800/30 transition-colors cursor-pointer text-xs group"
-                    :class="[
-                      expandedRowKey === getRowKey(t) ? 'bg-indigo-950/20' : '',
-                      t.is_service_level ? 'bg-slate-900/30 font-semibold' : ''
-                    ]"
-                  >
-                    <!-- 展開トグルアイコン -->
-                    <td class="py-3 px-4 text-slate-500 group-hover:text-slate-300">
-                      <ChevronDown v-if="expandedRowKey === getRowKey(t)" class="w-3.5 h-3.5 text-indigo-400" />
-                      <ChevronRight v-else class="w-3.5 h-3.5" />
-                    </td>
+        <template #cell-service_id="{ row }">
+          <KanmonBadge tone="indigo" mono>{{ row.service_id || 'default' }}</KanmonBadge>
+        </template>
 
-                    <!-- サービス ID -->
-                    <td class="py-3 px-4">
-                      <span class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-slate-950 border border-slate-800 text-indigo-300 font-medium">
-                        {{ t.service_id || 'default' }}
-                      </span>
-                    </td>
+        <template #cell-tenant="{ row }">
+          <div class="font-bold text-white">{{ row.tenant_name }}</div>
+          <div v-if="!row.is_service_level" class="text-[10px] font-mono text-slate-500">{{ row.tenant_id }}</div>
+        </template>
 
-                    <!-- 対象 / テナント -->
-                    <td class="py-3 px-4">
-                      <div v-if="t.is_service_level" class="flex items-center gap-2">
-                        <span class="font-bold text-white">{{ t.tenant_name }}</span>
-                      </div>
-                      <div v-else>
-                        <div class="font-bold text-white">{{ t.tenant_name }}</div>
-                        <div class="text-[10px] font-mono text-slate-500">{{ t.tenant_id }}</div>
-                      </div>
-                    </td>
+        <template #cell-scope="{ row }">
+          <KanmonBadge :tone="row.is_service_level ? 'indigo' : 'neutral'">
+            {{ row.is_service_level ? '親枠 (サービス)' : '個別枠 (テナント)' }}
+          </KanmonBadge>
+        </template>
 
-                    <!-- 種別バッジ -->
-                    <td class="py-3 px-3">
-                      <span
-                        v-if="t.is_service_level"
-                        class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-950 text-indigo-300 border border-indigo-700/80"
-                      >
-                        親枠 (サービス)
-                      </span>
-                      <span
-                        v-else
-                        class="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-950 text-slate-400 border border-slate-800"
-                      >
-                        個別枠 (テナント)
-                      </span>
-                    </td>
+        <template #cell-billing_type="{ row }">
+          <KanmonBadge :tone="row.billing_type === 'capped' ? 'amber' : 'cyan'" mono uppercase>
+            {{ row.billing_type === 'capped' ? 'Capped' : 'Pay As You Go' }}
+          </KanmonBadge>
+        </template>
 
-                    <!-- 課金プラン -->
-                    <td class="py-3 px-3">
-                      <span
-                        class="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase tracking-wider font-bold border"
-                        :class="t.billing_type === 'capped'
-                          ? 'bg-amber-950/60 text-amber-300 border-amber-800/80'
-                          : 'bg-cyan-950/60 text-cyan-300 border-cyan-800/80'"
-                      >
-                        {{ formatBillingTypeLabel(t.billing_type) }}
-                      </span>
-                    </td>
+        <template #cell-limit="{ row }">
+          <span v-if="row.service_cost_limit_usd > 0" class="text-white font-bold">
+            {{ formatUsd(row.service_cost_limit_usd, 2) }}
+          </span>
+          <span v-else class="text-slate-500">無制限</span>
+        </template>
 
-                    <!-- クォータ上限 -->
-                    <td class="py-3 px-4 font-mono text-right">
-                      <span v-if="t.service_cost_limit_usd > 0" class="text-white font-bold">
-                        ${{ t.service_cost_limit_usd.toFixed(2) }}
-                      </span>
-                      <span v-else class="text-slate-500 text-[11px]">
-                        無制限
-                      </span>
-                    </td>
+        <template #cell-tokens="{ row }">
+          {{ row.total_tokens.toLocaleString() }}
+        </template>
 
-                    <!-- 総トークン数 -->
-                    <td class="py-3 px-4 font-mono text-slate-300 text-right">
-                      {{ t.total_tokens.toLocaleString() }}
-                    </td>
+        <template #cell-cost="{ row }">
+          <span class="text-emerald-400 font-bold">{{ formatUsd(row.service_total_cost_usd) }}</span>
+        </template>
 
-                    <!-- 当月推計コスト -->
-                    <td class="py-3 px-4 font-mono text-emerald-400 font-bold text-right">
-                      ${{ t.service_total_cost_usd.toFixed(4) }}
-                    </td>
+        <template #cell-status="{ row }">
+          <KanmonBadge :tone="row.is_quota_exceeded ? 'rose' : 'emerald'" variant="pill">
+            {{ row.is_quota_exceeded ? '超過 (429)' : '正常' }}
+          </KanmonBadge>
+        </template>
 
-                    <!-- 状態 -->
-                    <td class="py-3 px-3 text-center">
-                      <span
-                        class="px-2 py-0.5 rounded-full text-[10px] font-bold border inline-block"
-                        :class="t.is_quota_exceeded
-                          ? 'bg-rose-950 text-rose-300 border-rose-800'
-                          : 'bg-emerald-950 text-emerald-300 border-emerald-800'"
-                      >
-                        {{ t.is_quota_exceeded ? '超過 (429)' : '正常' }}
-                      </span>
-                    </td>
-
-                    <!-- 操作 -->
-                    <td class="py-3 px-4 text-right">
-                      <div class="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          @click.stop="openQuotaModal(t)"
-                          class="px-2.5 py-1 bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border border-slate-700/80"
-                        >
-                          設定変更
-                        </button>
-                        <button
-                          @click.stop="openDeleteModal(t)"
-                          class="px-2 py-1 bg-slate-900 hover:bg-rose-600 hover:text-white hover:border-rose-500 text-rose-400 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer border border-rose-900/60 inline-flex items-center gap-1"
-                          :title="t.is_service_level ? 'サービス全体のデータを物理削除' : 'テナント個別データを物理削除'"
-                        >
-                          <Trash2 class="w-3 h-3" />
-                          <span>削除</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-
-                  <!-- アコーディオン展開行 (詳細内訳) -->
-                  <tr v-if="expandedRowKey === getRowKey(t)" class="bg-slate-950/80 border-y border-slate-800/80">
-                    <td colspan="10" class="p-4 sm:px-6">
-                      <KuraUsageDetails :usage="t" />
-                    </td>
-                  </tr>
-                </template>
-
-                <tr v-if="paginatedTenantUsages.length === 0">
-                  <td colspan="10" class="py-8 text-center text-slate-500">
-                    該当するレコードは見つかりませんでした。
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- ページネーションコントロール -->
-        <div class="p-3.5 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400 bg-slate-950/40">
-          <div class="flex items-center gap-2">
-            <span>全 <strong class="text-white">{{ totalFilteredCount }}</strong> 件中</span>
-            <span class="font-mono text-slate-300">{{ totalFilteredCount > 0 ? startIndex + 1 : 0 }} - {{ endIndex }} 件を表示</span>
-            <span class="text-slate-600">|</span>
-            <div class="flex items-center gap-1.5">
-              <span>表示件数:</span>
-              <select
-                id="kura-page-size"
-                name="pageSize"
-                v-model.number="pageSize"
-                class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-0.5 text-xs text-slate-200 focus:outline-none cursor-pointer"
-              >
-                <option v-for="size in pageSizeOptions" :key="size" :value="size">{{ size }} 件</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-1.5">
-            <button
-              @click="prevPage"
-              :disabled="currentPage <= 1"
-              class="px-2.5 py-1 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-300 font-medium transition-colors cursor-pointer"
+        <template #cell-actions="{ row }">
+          <div class="inline-flex items-center justify-end gap-1.5" @click.stop>
+            <KanmonButton variant="secondary" size="small" @click="openQuotaModal(row)">
+              設定変更
+            </KanmonButton>
+            <KanmonButton
+              variant="danger"
+              size="small"
+              :title="row.is_service_level ? 'サービス全体のデータを物理削除' : 'テナント個別データを物理削除'"
+              @click="deleteTarget = row"
             >
-              前へ
-            </button>
-            
-            <div class="flex items-center gap-1">
-              <button
-                v-for="p in totalPages"
-                :key="p"
-                @click="goToPage(p)"
-                class="w-7 h-7 rounded-lg text-xs font-mono font-medium flex items-center justify-center border transition-all cursor-pointer"
-                :class="currentPage === p
-                  ? 'bg-indigo-600 border-indigo-500 text-white font-bold shadow-md shadow-indigo-600/30'
-                  : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'"
-              >
-                {{ p }}
-              </button>
-            </div>
-
-            <button
-              @click="nextPage"
-              :disabled="currentPage >= totalPages"
-              class="px-2.5 py-1 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-300 font-medium transition-colors cursor-pointer"
-            >
-              次へ
-            </button>
+              <Trash2 class="w-3 h-3" />
+            </KanmonButton>
           </div>
-        </div>
-      </KanmonPanel>
+        </template>
+
+        <template #expanded="{ row }">
+          <KuraUsageDetails :usage="row" />
+        </template>
+
+        <template #footer>
+          <KanmonPagination
+            mode="offset"
+            :page-size="pageSize"
+            :page-size-options="[10, 20, 50]"
+            :item-count="paginatedTenantUsages.length"
+            :total-count="filteredTenantUsages.length"
+            :current-page="currentPage"
+            accent="indigo"
+            @update:page-size="(s) => (pageSize = s)"
+            @prev="currentPage--"
+            @next="currentPage++"
+            @go-to-page="(p) => (currentPage = p)"
+          />
+        </template>
+      </KanmonDataTable>
     </div>
 
     <KuraOperationsTab
@@ -1166,43 +805,44 @@ onMounted(() => {
       @trigger-job="triggerAdminJob"
     />
 
-    <KuraSystemTab v-if="activeTab === 'system'" />
+    <KanmonFeatureGrid v-if="activeTab === 'system'" :items="systemFeatures" :columns="3" />
 
-    <KuraQuotaDialog
+    <KanmonFormModal
+      v-model:values="quotaForm"
       :open="showQuotaModal"
-      :mode="quotaModalMode"
-      :services="currentServicesList"
-      :is-loading="isLoading"
-      v-model:form="quotaForm"
-      v-model:new-quota-scope="newQuotaScope"
-      v-model:is-custom-service="isCustomService"
+      :title="quotaModalTitle"
+      :subtitle="quotaModalSubtitle"
+      :fields="quotaFormFields"
+      :loading="action.isLoading.value"
+      submit-label="設定を保存"
       @close="showQuotaModal = false"
-      @save="submitUpdateQuota"
+      @submit="submitUpdateQuota"
     />
 
-    <KuraSettingsDialog
-      :open="showSettingsModal"
-      v-model:settings-form="settingsForm"
-      :current-admin-key="currentAdminKey"
-      :default-env-base-url="defaultEnvBaseUrl"
-      :is-testing="isTesting"
-      :test-result="testResult"
-      @close="showSettingsModal = false"
-      @test="testConnection"
-      @reset="resetSettings"
-      @save="saveSettings"
-    />
-
-    <KuraDeleteDialog
-      :target="showDeleteModal ? deleteTarget : null"
-      :is-deleting="isDeleting"
-      @close="showDeleteModal = false"
+    <KanmonConfirmDialog
+      :open="deleteTarget !== null"
+      :title="deleteTarget?.is_service_level ? 'サービス全データの物理削除' : 'テナントデータの物理削除'"
+      subtitle="この操作は取り消せません"
+      :description="deleteTarget?.is_service_level
+        ? 'サービス親枠設定、カタログ、配下の全テナント設定および全利用実績・カウンターを完全に物理削除します。'
+        : '該当テナントの個別設定、カタログ、月次利用実績・カウンターを完全に物理削除します。'"
+      variant="danger"
+      confirm-label="完全に削除する"
+      loading-label="削除中..."
+      :loading="isDeleting"
+      :details="deleteTarget ? [
+        { label: '対象サービス', value: deleteTarget.service_id || '', tone: 'indigo' },
+        ...(!deleteTarget.is_service_level ? [{ label: '対象テナント', value: deleteTarget.tenant_id, tone: 'cyan' as const }] : [])
+      ] : []"
+      @close="deleteTarget = null"
       @confirm="confirmDelete"
-    />
-
-  </div>
+    >
+      <template #icon><Trash2 class="w-4 h-4 text-rose-400" /></template>
+    </KanmonConfirmDialog>
+  </KanmonConsoleShell>
 </template>
 
 <style>
 @import '../styles/main.css';
 </style>
+

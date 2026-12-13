@@ -1,5 +1,14 @@
 <script setup lang="ts">
 import { Bell, Play, RefreshCw, Zap } from '@lucide/vue'
+import {
+  KanmonBadge,
+  KanmonButton,
+  KanmonEmptyState,
+  KanmonPanel,
+  KanmonSelect,
+  formatDateTime
+} from '@kanmon-hq/kanmon-ui'
+import type { KanmonBadgeTone } from '@kanmon-hq/kanmon-ui'
 import type { AdminJobName, AdminNotification } from '../types'
 
 const props = defineProps<{
@@ -15,123 +24,119 @@ const emit = defineEmits<{
   triggerJob: [jobName: AdminJobName]
 }>()
 
-function formatDateTime(iso?: string): string {
-  if (!iso) return '-'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return date.toLocaleString('ja-JP')
-}
+const jobs: Array<{
+  name: AdminJobName
+  title: string
+  badge: string
+  tone: KanmonBadgeTone
+  description: string
+  buttonLabel: string
+  variant: 'primary' | 'secondary'
+}> = [
+  {
+    name: 'reconcile',
+    title: 'カウンタ即時補正',
+    badge: 'POST /jobs/reconcile',
+    tone: 'cyan',
+    description: '集計ストアの実績からコスト管理ストア（Valkey 等）のカウンタを再計算して整合性を補正します。',
+    buttonLabel: '補正を実行',
+    variant: 'primary'
+  },
+  {
+    name: 'quota_alerts',
+    title: '予算アラート判定',
+    badge: 'quota_alerts',
+    tone: 'amber',
+    description: '全サービス・テナントの予算消化率をチェックし、閾値超過時にアプリ内通知を生成します。',
+    buttonLabel: 'アラート判定を実行',
+    variant: 'secondary'
+  },
+  {
+    name: 'monthly_report',
+    title: '月次レポート生成',
+    badge: 'monthly_report',
+    tone: 'emerald',
+    description: '月次利用実績レポートを集計し、通知履歴へサマリを記録します。',
+    buttonLabel: 'レポート生成を実行',
+    variant: 'secondary'
+  }
+]
+
+const limitOptions = [
+  { value: 20, label: '20 件' },
+  { value: 50, label: '50 件' },
+  { value: 100, label: '100 件' }
+]
 </script>
 
 <template>
   <div class="space-y-6">
-    <div class="bg-slate-900/60 rounded-2xl border border-slate-800 p-5 space-y-4 shadow-xl">
-      <div class="flex items-center justify-between">
-        <div>
-          <h2 class="text-sm font-bold text-white flex items-center gap-2">
-            <Zap class="w-4 h-4 text-indigo-400" />
-            <span>管理バッチジョブ手動実行</span>
-          </h2>
-          <p class="text-[11px] text-slate-400 mt-0.5">
-            カウンタ補正・予算アラート判定・月次レポート生成を即時トリガーします（Admin API Key 必須）。
-          </p>
-        </div>
+    <KanmonPanel padding="medium" class="space-y-4">
+      <div>
+        <h2 class="text-sm font-bold text-white flex items-center gap-2">
+          <Zap class="w-4 h-4 text-indigo-400" />
+          <span>管理バッチジョブ手動実行</span>
+        </h2>
+        <p class="text-[11px] text-slate-400 mt-0.5">
+          カウンタ補正・予算アラート判定・月次レポート生成を即時トリガーします（Admin API Key 必須）。
+        </p>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
-          <div class="space-y-1">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-bold text-white">カウンタ即時補正</h3>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-cyan-300 border border-slate-800">POST /jobs/reconcile</span>
+        <div
+          v-for="job in jobs"
+          :key="job.name"
+          class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3"
+        >
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-xs font-bold text-white">{{ job.title }}</h3>
+              <KanmonBadge :tone="job.tone" mono>{{ job.badge }}</KanmonBadge>
             </div>
-            <p class="text-[11px] text-slate-400 leading-relaxed">
-              集計ストアの実績からコスト管理ストア（Valkey 等）のカウンタを再計算して整合性を補正します。
-            </p>
+            <p class="text-[11px] text-slate-400 leading-relaxed">{{ job.description }}</p>
           </div>
-          <button
-            @click="emit('triggerJob', 'reconcile')"
+          <KanmonButton
+            :variant="job.variant"
+            size="small"
+            block
             :disabled="props.runningJob !== null"
-            class="w-full py-2 px-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+            @click="emit('triggerJob', job.name)"
           >
-            <RefreshCw v-if="props.runningJob === 'reconcile'" class="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw v-if="props.runningJob === job.name" class="w-3.5 h-3.5 animate-spin" />
             <Play v-else class="w-3.5 h-3.5" />
-            <span>{{ props.runningJob === 'reconcile' ? '実行中...' : '補正を実行' }}</span>
-          </button>
-        </div>
-
-        <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
-          <div class="space-y-1">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-bold text-white">予算アラート判定</h3>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-amber-300 border border-slate-800">quota_alerts</span>
-            </div>
-            <p class="text-[11px] text-slate-400 leading-relaxed">
-              全サービス・テナントの予算消化率をチェックし、閾値超過時にアプリ内通知を生成します。
-            </p>
-          </div>
-          <button
-            @click="emit('triggerJob', 'quota_alerts')"
-            :disabled="props.runningJob !== null"
-            class="w-full py-2 px-3 bg-slate-800 hover:bg-amber-600 hover:text-white disabled:opacity-50 text-amber-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-amber-800/60 transition-all"
-          >
-            <RefreshCw v-if="props.runningJob === 'quota_alerts'" class="w-3.5 h-3.5 animate-spin" />
-            <Play v-else class="w-3.5 h-3.5" />
-            <span>{{ props.runningJob === 'quota_alerts' ? '実行中...' : 'アラート判定を実行' }}</span>
-          </button>
-        </div>
-
-        <div class="bg-slate-950/70 rounded-xl border border-slate-800 p-4 flex flex-col justify-between gap-3">
-          <div class="space-y-1">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-bold text-white">月次レポート生成</h3>
-              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-emerald-300 border border-slate-800">monthly_report</span>
-            </div>
-            <p class="text-[11px] text-slate-400 leading-relaxed">
-              月次利用実績レポートを集計し、通知履歴へサマリを記録します。
-            </p>
-          </div>
-          <button
-            @click="emit('triggerJob', 'monthly_report')"
-            :disabled="props.runningJob !== null"
-            class="w-full py-2 px-3 bg-slate-800 hover:bg-emerald-600 hover:text-white disabled:opacity-50 text-emerald-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-800/60 transition-all"
-          >
-            <RefreshCw v-if="props.runningJob === 'monthly_report'" class="w-3.5 h-3.5 animate-spin" />
-            <Play v-else class="w-3.5 h-3.5" />
-            <span>{{ props.runningJob === 'monthly_report' ? '実行中...' : 'レポート生成を実行' }}</span>
-          </button>
+            <span>{{ props.runningJob === job.name ? '実行中...' : job.buttonLabel }}</span>
+          </KanmonButton>
         </div>
       </div>
-    </div>
+    </KanmonPanel>
 
-    <div class="bg-slate-900/60 rounded-2xl border border-slate-800 shadow-xl overflow-hidden">
+    <KanmonPanel padding="none" overflow="hidden">
       <div class="p-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
           <Bell class="w-4 h-4 text-indigo-400" />
           <h2 class="text-sm font-bold text-white">アプリ内通知一覧</h2>
-          <span class="text-xs text-slate-400 font-mono">({{ props.notifications.length }} 件)</span>
+          <KanmonBadge tone="neutral" mono>{{ props.notifications.length }} 件</KanmonBadge>
         </div>
         <div class="flex items-center gap-2 text-xs">
           <span class="text-slate-400">取得上限:</span>
-          <select
+          <KanmonSelect
             id="kura-notification-limit"
-            name="notificationLimit"
             v-model.number="notificationLimit"
+            name="notificationLimit"
+            size="small"
+            :options="limitOptions"
+            class="w-auto"
             @change="emit('refreshNotifications')"
-            class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 focus:outline-none cursor-pointer"
-          >
-            <option :value="20">20 件</option>
-            <option :value="50">50 件</option>
-            <option :value="100">100 件</option>
-          </select>
-          <button
-            @click="emit('refreshNotifications')"
+          />
+          <KanmonButton
+            variant="secondary"
+            size="small"
             :disabled="props.isLoadingNotifications"
-            class="px-3 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer border border-slate-700"
+            @click="emit('refreshNotifications')"
           >
             <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': props.isLoadingNotifications }" />
             <span>更新</span>
-          </button>
+          </KanmonButton>
         </div>
       </div>
 
@@ -143,16 +148,17 @@ function formatDateTime(iso?: string): string {
         >
           <div class="space-y-1 flex-1 min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <span
-                class="px-2 py-0.5 rounded-md text-[10px] font-mono uppercase font-bold border"
-                :class="(notification.is_alert || notification.type === 'alert')
-                  ? 'bg-rose-950/80 text-rose-300 border-rose-800'
+              <KanmonBadge
+                :tone="(notification.is_alert || notification.type === 'alert')
+                  ? 'rose'
                   : notification.type === 'report'
-                    ? 'bg-indigo-950/80 text-indigo-300 border-indigo-800'
-                    : 'bg-slate-950 text-slate-300 border-slate-700'"
+                    ? 'indigo'
+                    : 'neutral'"
+                mono
+                uppercase
               >
                 {{ notification.type || (notification.is_alert ? 'alert' : 'info') }}
-              </span>
+              </KanmonBadge>
               <span class="text-xs font-bold text-white">{{ notification.title }}</span>
             </div>
             <p class="text-xs text-slate-300 whitespace-pre-wrap break-words leading-relaxed">
@@ -164,9 +170,7 @@ function formatDateTime(iso?: string): string {
           </span>
         </div>
       </div>
-      <div v-else class="py-10 text-center text-xs text-slate-500">
-        保存されている通知はありません。
-      </div>
-    </div>
+      <KanmonEmptyState v-else message="保存されている通知はありません。" compact />
+    </KanmonPanel>
   </div>
 </template>
