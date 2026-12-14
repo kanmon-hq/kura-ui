@@ -1,0 +1,60 @@
+# @kanmon-hq/kura-ui
+
+> Embeddable, Shadow DOM–isolated Web Components admin console (`<kura-console>`) for Kura — the Pure Go multi-tenant LLM gateway (lightweight alternative to LiteLLM Proxy). Works in React, Next.js, Vue 3, and Vanilla HTML.
+
+`@kanmon-hq/kura-ui` provides multi-tenant token and USD cost monitoring, two-tier (service parent + tenant child) monthly budget limit management, per-model usage breakdowns (Chat Completions, Anthropic Messages, Embeddings), idempotent tenant/service deletion, manual batch job triggers (`reconcile`, `quota_alerts`, `monthly_report`), and an in-app notification feed. It also exports a typed `KuraApiClient` for programmatic integrations.
+
+## Quick Embedding
+
+Install from GitHub Packages (`.npmrc`: `@kanmon-hq:registry=https://npm.pkg.github.com`):
+```bash
+npm install @kanmon-hq/kura-ui
+```
+
+React / Next.js:
+```tsx
+import { useEffect } from "react";
+
+export function KuraAdminPage() {
+  useEffect(() => {
+    import("@kanmon-hq/kura-ui");
+  }, []);
+
+  return <kura-console api-base-url="/api/kura" service-id="billing-app" embedded />;
+}
+```
+
+Vue 3:
+```vue
+<script setup lang="ts">
+import "@kanmon-hq/kura-ui";
+</script>
+
+<template>
+  <kura-console api-base-url="" service-id="billing-app" />
+</template>
+```
+
+Programmatic Client:
+```ts
+import { KuraApiClient } from "@kanmon-hq/kura-ui";
+
+const client = new KuraApiClient({ baseUrl: "http://localhost:8080", adminKey: "your-admin-key" });
+const report = await client.fetchServiceReport("billing-app");
+```
+
+## Core Documentation
+
+- [README.md](README.md): English overview, Quick Start, embedding examples, props/config reference, and comparison
+- [README.ja.md](README.ja.md): Japanese overview and installation guide
+- [AGENTS.md](AGENTS.md): Token-efficient technical reference for AI coding agents (props, config precedence, API endpoint mapping, build commands)
+- [src/index.ts](src/index.ts): Custom element registration (`<kura-console>`) and public library exports
+- [src/api/client.ts](src/api/client.ts): `KuraApiClient` implementation and BFF fallback paths
+- [src/types/index.ts](src/types/index.ts): TypeScript types for usage reports, limits, jobs, and notifications
+
+## Optional
+
+- [.env.example](.env.example): Local development environment variables
+- [vite.config.ts](vite.config.ts): Library build and local proxy configuration
+- [SECURITY.md](SECURITY.md): Security policy
+- [Kura Backend](https://github.com/kanmon-hq/kura): Pure Go multi-tenant LLM gateway backend
