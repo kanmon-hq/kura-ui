@@ -48,11 +48,8 @@
   },
   "devDependencies": {
     "@kanmon-hq/kanmon-ui": "^0.2.0",
-    "@storybook/addon-docs": "^11.0.5",
-    "@storybook/vue3-vite": "^11.0.5",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^6.1.1",
-    "storybook": "^11.0.5",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "vite": "^8.4.2",
