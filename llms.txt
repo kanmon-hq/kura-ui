@@ -39,7 +39,7 @@ Programmatic Client:
 ```ts
 import { KuraApiClient } from "@kanmon-hq/kura-ui";
 
-const client = new KuraApiClient({ baseUrl: "http://localhost:8080", adminKey: "your-admin-key" });
+const client = new KuraApiClient({ baseUrl: "http://localhost:8080", adminToken: "your-admin-token" });
 const report = await client.fetchServiceReport("billing-app");
 ```
 
@@ -49,12 +49,14 @@ const report = await client.fetchServiceReport("billing-app");
 - [README.ja.md](README.ja.md): Japanese overview and installation guide
 - [AGENTS.md](AGENTS.md): Token-efficient technical reference for AI coding agents (props, config precedence, API endpoint mapping, build commands)
 - [src/index.ts](src/index.ts): Custom element registration (`<kura-console>`) and public library exports
-- [src/api/client.ts](src/api/client.ts): `KuraApiClient` implementation and BFF fallback paths
+- [src/api/client.ts](src/api/client.ts): `KuraApiClient` implementation targeting Kura's `/v1/admin/*` endpoints with `Authorization: Bearer` / `X-Admin-Secret`
 - [src/types/index.ts](src/types/index.ts): TypeScript types for usage reports, limits, jobs, and notifications
 
 ## Optional
 
 - [.env.example](.env.example): Local development environment variables
 - [vite.config.ts](vite.config.ts): Library build and local proxy configuration
+- [CONTRIBUTING.md](CONTRIBUTING.md): Contribution guidelines (English)
+- [CONTRIBUTING.ja.md](CONTRIBUTING.ja.md): Contribution guidelines (Japanese)
 - [SECURITY.md](SECURITY.md): Security policy
 - [Kura Backend](https://github.com/kanmon-hq/kura): Pure Go multi-tenant LLM gateway backend

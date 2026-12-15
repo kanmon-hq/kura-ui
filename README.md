@@ -10,7 +10,7 @@
 
 **`@kanmon-hq/kura-ui`** is a framework-agnostic, Shadow DOM–isolated Web Components admin console (`<kura-console>`) for [**Kura**](https://github.com/kanmon-hq/kura) — the ultra-lightweight Pure Go alternative to LiteLLM Proxy.  
 It drops directly into any **React, Next.js, Vue 3, or Vanilla HTML** admin portal as a single custom HTML element, providing real-time multi-tenant token & USD cost visibility, two-tier (service + tenant) monthly budget controls, batch job triggers, and in-app budget alerts.  
-Unlike heavyweight standalone LLM admin dashboards that require a separate server process or database, `@kanmon-hq/kura-ui` ships as a zero-conflict ESM/UMD bundle with an exported TypeScript `KuraApiClient` and built-in BFF reverse-proxy path fallback.
+Unlike heavyweight standalone LLM admin dashboards that require a separate server process or database, `@kanmon-hq/kura-ui` ships as a zero-conflict ESM/UMD bundle with an exported TypeScript `KuraApiClient` targeting Kura's unified `/v1/admin/*` API.
 
 > **For AI coding agents & LLMs**: See [`AGENTS.md`](AGENTS.md) for the complete technical reference (props, runtime config, API client methods, Kura backend endpoints) and [`llms.txt`](llms.txt) for a concise `llmstxt.org`-formatted index.
 
@@ -88,7 +88,7 @@ const tenants = [
 <kura-console
   api-base-url="http://localhost:8080"
   service-id="billing-app"
-  heading="Kura LLM Gateway Console"
+  title="Kura LLM Gateway Console"
 ></kura-console>
 ```
 
@@ -147,7 +147,7 @@ import { KuraApiClient } from "@kanmon-hq/kura-ui";
 
 const client = new KuraApiClient({
   baseUrl: "http://localhost:8080",
-  adminKey: process.env.KURA_ADMIN_KEY,
+  adminToken: process.env.KURA_ADMIN_TOKEN,
 });
 
 const services = await client.listServices();
@@ -160,7 +160,7 @@ await client.updateLimits({
 });
 ```
 
-Every `KuraApiClient` call tries the standard Kura path first (e.g., `/v1/admin/usage`) and automatically falls back to a BFF prefix (`/api/llm/v1/internal/admin/usage`) if needed.
+All `KuraApiClient` admin calls target Kura's unified `/v1/admin/*` endpoints and send `Authorization: Bearer <token>` and `X-Admin-Secret: <token>` when `adminToken` is configured.
 
 ---
 
@@ -171,12 +171,12 @@ Every `KuraApiClient` call tries the standard Kura path first (e.g., `/v1/admin/
 | HTML Attribute | JS Property | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `api-base-url` | `apiBaseUrl` | `string` | `""` | Kura API base URL (empty string uses same-origin / reverse proxy) |
-| `admin-key` | `adminKey` | `string` | `""` | Kura `ADMIN_API_KEY` (sent via `X-Admin-API-Key` / Bearer) |
+| `admin-token` | `adminToken` | `string` | `""` | Kura `ADMIN_API_KEY` (sent via `Authorization: Bearer` & `X-Admin-Secret`) |
 | `service-id` | `serviceId` | `string` | `"itcp-service"` | Default selected service ID |
 | `services` | `services` | `string[] \| string` | `["itcp-service", "crm-service", "search-service"]` | Initial service IDs list (array or comma-separated string) |
 | `tenants-json` | `tenantsJson` | `string \| TenantOption[]` | `[]` | Optional tenant display-name mapping (`[{ id, name, plan_id? }]`) |
 | `embedded` | `embedded` | `boolean` | `false` | Compact embedded layout when mounted inside an existing admin shell |
-| `heading` | `heading` | `string` | `"LLM Gateway (Kura) 運用コンソール"` | Console header title |
+| `title` | `title` | `string` | `"LLM Gateway (Kura) 運用コンソール"` | Console header title |
 
 ### Runtime Configuration (`window.__KURA_CONFIG__`)
 
@@ -236,6 +236,7 @@ npm run build
 
 - [`AGENTS.md`](AGENTS.md) — Compact technical reference for AI coding agents
 - [`llms.txt`](llms.txt) — `llmstxt.org`-compliant project index and embedding snippets
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`CONTRIBUTING.ja.md`](CONTRIBUTING.ja.md) — Contribution guidelines
 - [**Kura**](https://github.com/kanmon-hq/kura) — Pure Go multi-tenant LLM gateway backend (LiteLLM Proxy alternative)
 - [**Tollgate**](https://github.com/kanmon-hq/tollgate) & [**Tollgate UI**](https://github.com/kanmon-hq/tollgate-ui) — API key management & rate-limiting gateway and console
 - [**Kanmon UI**](https://github.com/kanmon-hq/kanmon-ui) — Shared Web Components design system & shell primitives
