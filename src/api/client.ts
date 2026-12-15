@@ -16,11 +16,11 @@ import type {
 export class KuraApiClient {
   private api: ReturnType<typeof createApiClient>
 
-  constructor(options?: { baseUrl?: string; adminKey?: string }) {
+  constructor(options?: { baseUrl?: string; adminToken?: string }) {
     this.api = createApiClient({
       baseUrl: options?.baseUrl,
-      adminToken: options?.adminKey,
-      adminHeaderName: 'X-Admin-API-Key'
+      adminToken: options?.adminToken,
+      adminHeaderName: 'X-Admin-Secret'
     })
   }
 
@@ -28,12 +28,12 @@ export class KuraApiClient {
     this.api.setBaseUrl(url)
   }
 
-  public setAdminKey(key?: string) {
-    this.api.setAdminToken(key)
+  public setAdminToken(token?: string) {
+    this.api.setAdminToken(token)
   }
 
   async getHealth(): Promise<HealthData> {
-    return this.api.checkHealth<HealthData>(['/readyz', '/livez', '/api/llm/health'])
+    return this.api.checkHealth<HealthData>(['/readyz', '/livez'])
   }
 
   async checkHealth(): Promise<HealthData> {
@@ -46,13 +46,13 @@ export class KuraApiClient {
 
   async fetchTenantUsage(tenantId: string, serviceId?: string): Promise<TenantLlmUsage> {
     const effectiveSvc = serviceId || tenantId
-    const data = await this.api.requestWithFallback<any>([
+    const data = await this.api.request<any>(
       `/v1/usage?service_id=${encodeURIComponent(effectiveSvc)}&tenant_id=${encodeURIComponent(tenantId)}`,
-      '/api/llm/v1/internal/usage'
-    ], {
-      tenantId,
-      serviceId: effectiveSvc
-    })
+      {
+        tenantId,
+        serviceId: effectiveSvc
+      }
+    )
 
     const tenantCostLimit = data.tenant_cost_limit_usd ?? 0
     const tenantTotalCost = data.tenant_total_cost_usd ?? 0
@@ -121,74 +121,57 @@ export class KuraApiClient {
     const query = month
       ? `service_id=${encodeURIComponent(serviceId)}&month=${encodeURIComponent(month)}`
       : `service_id=${encodeURIComponent(serviceId)}`
-    return this.api.requestWithFallback<ServiceMonthlyReport>([
-      `/v1/admin/usage?${query}`,
-      `/api/llm/v1/internal/admin/usage?${query}`
-    ])
+    return this.api.request<ServiceMonthlyReport>(`/v1/admin/usage?${query}`)
   }
 
   async updateLimits(input: UpdateCreditLimitInput): Promise<any> {
-    return this.api.requestWithFallback([
-      '/v1/admin/limits',
-      '/api/llm/v1/internal/admin/limits'
-    ], {
+    return this.api.request('/v1/admin/limits', {
       method: 'POST',
       body: JSON.stringify(input)
     })
   }
 
   async listServices(): Promise<ServiceSummary[]> {
-    const res = await this.api.requestWithFallback<{ services?: ServiceSummary[] }>([
-      '/v1/admin/services',
-      '/api/llm/v1/internal/admin/services'
-    ])
+    const res = await this.api.request<{ services?: ServiceSummary[] }>('/v1/admin/services')
     return res.services || []
   }
 
   async listTenants(serviceId: string): Promise<TenantSummary[]> {
-    const res = await this.api.requestWithFallback<{ tenants?: TenantSummary[] }>([
-      `/v1/admin/services/${encodeURIComponent(serviceId)}/tenants`,
-      `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}/tenants`
-    ])
+    const res = await this.api.request<{ tenants?: TenantSummary[] }>(
+      `/v1/admin/services/${encodeURIComponent(serviceId)}/tenants`
+    )
     return res.tenants || []
   }
 
   async deleteTenant(serviceId: string, tenantId: string): Promise<DeleteResult> {
-    return this.api.requestWithFallback<DeleteResult>([
+    return this.api.request<DeleteResult>(
       `/v1/admin/services/${encodeURIComponent(serviceId)}/tenants/${encodeURIComponent(tenantId)}`,
-      `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}/tenants/${encodeURIComponent(tenantId)}`
-    ], { method: 'DELETE' })
+      { method: 'DELETE' }
+    )
   }
 
   async deleteService(serviceId: string): Promise<DeleteResult> {
-    return this.api.requestWithFallback<DeleteResult>([
+    return this.api.request<DeleteResult>(
       `/v1/admin/services/${encodeURIComponent(serviceId)}`,
-      `/api/llm/v1/internal/admin/services/${encodeURIComponent(serviceId)}`
-    ], { method: 'DELETE' })
+      { method: 'DELETE' }
+    )
   }
 
   async listNotifications(limit = 20): Promise<AdminNotification[]> {
-    const res = await this.api.requestWithFallback<{ notifications?: AdminNotification[] }>([
-      `/v1/admin/notifications?limit=${encodeURIComponent(String(limit))}`,
-      `/api/llm/v1/internal/admin/notifications?limit=${encodeURIComponent(String(limit))}`
-    ])
+    const res = await this.api.request<{ notifications?: AdminNotification[] }>(
+      `/v1/admin/notifications?limit=${encodeURIComponent(String(limit))}`
+    )
     return res.notifications || []
   }
 
   async runAdminJob(jobName: AdminJobName): Promise<AdminJobResult> {
-    return this.api.requestWithFallback<AdminJobResult>([
-      '/v1/admin/jobs/run',
-      '/api/llm/v1/internal/admin/jobs/run'
-    ], {
+    return this.api.request<AdminJobResult>('/v1/admin/jobs/run', {
       method: 'POST',
       body: JSON.stringify({ job_name: jobName })
     })
   }
 
   async reconcileCounters(): Promise<AdminJobResult> {
-    return this.api.requestWithFallback<AdminJobResult>([
-      '/v1/admin/jobs/reconcile',
-      '/api/llm/v1/internal/admin/jobs/reconcile'
-    ], { method: 'POST' })
+    return this.api.request<AdminJobResult>('/v1/admin/jobs/reconcile', { method: 'POST' })
   }
 }

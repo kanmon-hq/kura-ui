@@ -44,7 +44,7 @@ import KuraOperationsTab from './KuraOperationsTab.vue'
 import KuraUsageDetails from './KuraUsageDetails.vue'
 import {
   getDefaultApiBaseUrl,
-  getDefaultAdminKey,
+  getDefaultAdminToken,
   getDefaultServiceId,
   getDefaultServicesList
 } from '../config'
@@ -60,21 +60,21 @@ import type {
 const props = withDefaults(
   defineProps<{
     apiBaseUrl?: string
-    adminKey?: string
+    adminToken?: string
     serviceId?: string
     services?: string[] | string
     tenantsJson?: string | TenantOption[]
     embedded?: boolean
-    heading?: string
+    title?: string
   }>(),
   {
     apiBaseUrl: '',
-    adminKey: '',
+    adminToken: '',
     serviceId: 'itcp-service',
     services: () => ['itcp-service', 'crm-service', 'search-service'],
     tenantsJson: () => [],
     embedded: false,
-    heading: 'LLM Gateway (Kura) 運用コンソール'
+    title: 'LLM Gateway (Kura) 運用コンソール'
   }
 )
 
@@ -114,26 +114,26 @@ const connection = useKanmonConnection({
       prop: () => props.apiBaseUrl,
       defaultValue: getDefaultApiBaseUrl()
     },
-    adminKey: {
-      storageKey: 'admin_key',
-      prop: () => props.adminKey,
-      defaultValue: getDefaultAdminKey()
+    adminToken: {
+      storageKey: 'admin_token',
+      prop: () => props.adminToken,
+      defaultValue: getDefaultAdminToken()
     }
   },
   async onApply(vals) {
     client.setBaseUrl(vals.apiBaseUrl)
-    client.setAdminKey(vals.adminKey)
+    client.setAdminToken(vals.adminToken)
     await fetchAllData()
   },
   async onTest(vals) {
-    const temp = new KuraApiClient({ baseUrl: vals.apiBaseUrl, adminKey: vals.adminKey })
+    const temp = new KuraApiClient({ baseUrl: vals.apiBaseUrl, adminToken: vals.adminToken })
     const health = await temp.getHealth()
     return { ok: true, message: `接続成功 (Status: ${health.status ?? 'ok'}, DB: ${health.database ?? 'ok'})` }
   }
 })
 
 client.setBaseUrl(connection.values.apiBaseUrl)
-client.setAdminKey(connection.values.adminKey)
+client.setAdminToken(connection.values.adminToken)
 
 const connectionFields = computed<KanmonConnectionField[]>(() => [
   {
@@ -143,11 +143,11 @@ const connectionFields = computed<KanmonConnectionField[]>(() => [
     description: '空文字の場合は同一オリジン / リバースプロキシ経由で接続します。'
   },
   {
-    key: 'adminKey',
-    label: 'Admin API Key',
+    key: 'adminToken',
+    label: '管理者 API キー (ADMIN_API_KEY)',
     type: 'password',
-    placeholder: 'X-Admin-API-Key / Bearer トークン',
-    hint: connection.values.adminKey ? '設定済' : '未設定'
+    placeholder: 'Bearer / X-Admin-Secret トークン',
+    hint: connection.values.adminToken ? '設定済' : '未設定'
   }
 ])
 
@@ -632,7 +632,7 @@ onMounted(() => {
 <template>
   <KanmonConsoleShell
     v-model:active-tab="activeTab"
-    :title="heading"
+    :title="title"
     subtitle="全テナント横断のトークン消費計測 (KuraUsage)・推計コスト・月次クォータ監視"
     badge="Kura Connected"
     badge-tone="emerald"

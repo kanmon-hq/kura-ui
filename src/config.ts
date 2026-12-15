@@ -4,7 +4,7 @@ declare global {
   interface Window {
     __KURA_CONFIG__?: {
       apiBaseUrl?: string
-      adminKey?: string
+      adminToken?: string
       serviceId?: string
       services?: string[] | string
       tenantsJson?: string
@@ -15,13 +15,13 @@ declare global {
 function getConfig() {
   return resolveKanmonWindowConfig('__KURA_CONFIG__', {
     apiBaseUrl: typeof import.meta !== 'undefined' ? import.meta.env?.VITE_KURA_API_BASE_URL : undefined,
-    adminKey: typeof import.meta !== 'undefined' ? import.meta.env?.VITE_KURA_ADMIN_TOKEN : undefined,
+    adminToken: typeof import.meta !== 'undefined' ? import.meta.env?.VITE_KURA_ADMIN_TOKEN : undefined,
     serviceId: typeof import.meta !== 'undefined' ? import.meta.env?.VITE_KURA_SERVICE_ID : undefined
   })
 }
 
 export const getDefaultApiBaseUrl = () => getConfig().apiBaseUrl
-export const getDefaultAdminKey = () => getConfig().adminKey
+export const getDefaultAdminToken = () => getConfig().adminToken
 export const getDefaultServiceId = () => getConfig().serviceId || 'itcp-service'
 
 export function getDefaultServicesList(): string[] {

@@ -44,7 +44,7 @@ describe('KuraApiClient', () => {
     })
     globalThis.fetch = fetchMock as any
 
-    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminKey: 'adm-key' })
+    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminToken: 'adm-key' })
     const usage = await client.fetchTenantUsage('tenant-payg', 'svc-a')
 
     expect(usage.billing_type).toBe('pay_as_you_go')
@@ -65,14 +65,17 @@ describe('KuraApiClient', () => {
     })
     globalThis.fetch = fetchMock as any
 
-    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminKey: 'adm-key' })
+    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminToken: 'adm-key' })
     const report = await client.fetchServiceReport('svc-a', '2026-11')
 
     expect(report.month).toBe('2026-11')
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:8080/v1/admin/usage?service_id=svc-a&month=2026-11',
       expect.objectContaining({
-        headers: expect.objectContaining({ Authorization: 'Bearer adm-key' })
+        headers: expect.objectContaining({
+          Authorization: 'Bearer adm-key',
+          'X-Admin-Secret': 'adm-key'
+        })
       })
     )
   })
@@ -81,7 +84,7 @@ describe('KuraApiClient', () => {
     const fetchMock = mockFetchResponse({ status: 'ok', message: 'deleted', service_id: 'svc-a', tenant_id: 't-1' })
     globalThis.fetch = fetchMock as any
 
-    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminKey: 'adm-key' })
+    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminToken: 'adm-key' })
     await client.deleteTenant('svc-a', 't-1')
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:8080/v1/admin/services/svc-a/tenants/t-1',
@@ -97,7 +100,7 @@ describe('KuraApiClient', () => {
 
   it('listNotifications handles null/empty notifications gracefully', async () => {
     globalThis.fetch = mockFetchResponse({ notifications: null }) as any
-    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminKey: 'adm-key' })
+    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminToken: 'adm-key' })
     const list = await client.listNotifications(50)
     expect(list).toEqual([])
   })
@@ -106,7 +109,7 @@ describe('KuraApiClient', () => {
     const fetchMock = mockFetchResponse({ status: 'ok', message: 'done' })
     globalThis.fetch = fetchMock as any
 
-    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminKey: 'adm-key' })
+    const client = new KuraApiClient({ baseUrl: 'http://localhost:8080', adminToken: 'adm-key' })
     await client.runAdminJob('monthly_report')
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:8080/v1/admin/jobs/run',

@@ -39,15 +39,15 @@ index.html                         # Local development harness mounting <kura-co
 | Attribute | Prop | Type | Default |
 | :--- | :--- | :--- | :--- |
 | `api-base-url` | `apiBaseUrl` | `string` | `""` (same-origin) |
-| `admin-key` | `adminKey` | `string` | `""` |
+| `admin-token` | `adminToken` | `string` | `""` |
 | `service-id` | `serviceId` | `string` | `"itcp-service"` |
 | `services` | `services` | `string[] \| string` | `["itcp-service", "crm-service", "search-service"]` |
 | `tenants-json` | `tenantsJson` | `string \| TenantOption[]` | `[]` |
 | `embedded` | `embedded` | `boolean` | `false` |
-| `heading` | `heading` | `string` | `"LLM Gateway (Kura) 運用コンソール"` |
+| `title` | `title` | `string` | `"LLM Gateway (Kura) 運用コンソール"` |
 
 ### Configuration Resolution
-- Connection fields (`apiBaseUrl`, `adminKey`): persisted via `useKanmonConnection` (`storagePrefix: 'kura_ui_'` -> `kura_ui_api_base_url`, `kura_ui_admin_key`), falling back to element props, then `window.__KURA_CONFIG__`, then Vite env vars (`VITE_KURA_API_BASE_URL`, `VITE_KURA_ADMIN_TOKEN`).
+- Connection fields (`apiBaseUrl`, `adminToken`): persisted via `useKanmonConnection` (`storagePrefix: 'kura_ui_'` -> `kura_ui_api_base_url`, `kura_ui_admin_token`), falling back to element props, then `window.__KURA_CONFIG__`, then Vite env vars (`VITE_KURA_API_BASE_URL`, `VITE_KURA_ADMIN_TOKEN`).
 - Services list: `kura_ui_services_list` storage -> `services` prop -> `VITE_KURA_SERVICES` / `window.__KURA_CONFIG__.services` -> `[serviceId]`, augmented dynamically from `GET /v1/admin/services`.
 - Security note: In production, mount behind an authenticated BFF / reverse proxy (`api-base-url=""` or `"/api/kura"`) rather than embedding `ADMIN_API_KEY` in client bundles.
 
@@ -55,21 +55,21 @@ index.html                         # Local development harness mounting <kura-co
 
 ## 4. Kura Backend API Mapping (`src/api/client.ts`)
 
-`KuraApiClient` sends admin auth via `X-Admin-API-Key` (and Bearer via `createApiClient`) and tries primary Kura routes with automatic BFF fallback (`/api/llm/v1/internal/...`):
+`KuraApiClient` sends admin auth via `Authorization: Bearer` and `X-Admin-Secret` via `createApiClient` and calls Kura's `/v1/admin/*` and `/v1/usage` routes directly:
 
-| Method | Primary Endpoint | Fallback Endpoint | Purpose |
-| :--- | :--- | :--- | :--- |
-| `getHealth()` | `GET /readyz`, `GET /livez` | `GET /api/llm/health` | Health / connection test |
-| `fetchTenantUsage(tenantId, serviceId?)` | `GET /v1/usage?service_id=...&tenant_id=...` | `GET /api/llm/v1/internal/usage` | Per-tenant real-time usage & quota |
-| `fetchServiceReport(serviceId, month?)` | `GET /v1/admin/usage?service_id=...&month=...` | `GET /api/llm/v1/internal/admin/usage?...` | Service monthly report & model breakdown |
-| `updateLimits(input)` | `POST /v1/admin/limits` | `POST /api/llm/v1/internal/admin/limits` | Upsert service (`tenant_id` omitted) or tenant USD limit & `billing_type` |
-| `listServices()` | `GET /v1/admin/services` | `GET /api/llm/v1/internal/admin/services` | List registered services |
-| `listTenants(serviceId)` | `GET /v1/admin/services/{service_id}/tenants` | `GET /api/llm/v1/internal/admin/services/{service_id}/tenants` | List tenants under a service |
-| `deleteTenant(serviceId, tenantId)` | `DELETE /v1/admin/services/{service_id}/tenants/{tenant_id}` | `DELETE /api/llm/v1/internal/admin/services/{service_id}/tenants/{tenant_id}` | Idempotent tenant physical deletion |
-| `deleteService(serviceId)` | `DELETE /v1/admin/services/{service_id}` | `DELETE /api/llm/v1/internal/admin/services/{service_id}` | Idempotent service physical deletion |
-| `listNotifications(limit)` | `GET /v1/admin/notifications?limit=...` | `GET /api/llm/v1/internal/admin/notifications?limit=...` | List in-app alerts & monthly reports |
-| `runAdminJob(jobName)` | `POST /v1/admin/jobs/run` (`{"job_name": ...}`) | `POST /api/llm/v1/internal/admin/jobs/run` | Trigger `quota_alerts`, `monthly_report`, or `reconcile` |
-| `reconcileCounters()` | `POST /v1/admin/jobs/reconcile` | `POST /api/llm/v1/internal/admin/jobs/reconcile` | Rebuild CostStore counters from UsageStore |
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| `getHealth()` | `GET /readyz`, `GET /livez` | Health / connection test |
+| `fetchTenantUsage(tenantId, serviceId?)` | `GET /v1/usage?service_id=...&tenant_id=...` | Per-tenant real-time usage & quota |
+| `fetchServiceReport(serviceId, month?)` | `GET /v1/admin/usage?service_id=...&month=...` | Service monthly report & model breakdown |
+| `updateLimits(input)` | `POST /v1/admin/limits` | Upsert service (`tenant_id` omitted) or tenant USD limit & `billing_type` |
+| `listServices()` | `GET /v1/admin/services` | List registered services |
+| `listTenants(serviceId)` | `GET /v1/admin/services/{service_id}/tenants` | List tenants under a service |
+| `deleteTenant(serviceId, tenantId)` | `DELETE /v1/admin/services/{service_id}/tenants/{tenant_id}` | Idempotent tenant physical deletion |
+| `deleteService(serviceId)` | `DELETE /v1/admin/services/{service_id}` | Idempotent service physical deletion |
+| `listNotifications(limit)` | `GET /v1/admin/notifications?limit=...` | List in-app alerts & monthly reports |
+| `runAdminJob(jobName)` | `POST /v1/admin/jobs/run` (`{"job_name": ...}`) | Trigger `quota_alerts`, `monthly_report`, or `reconcile` |
+| `reconcileCounters()` | `POST /v1/admin/jobs/reconcile` | Rebuild CostStore counters from UsageStore |
 
 ---
 
